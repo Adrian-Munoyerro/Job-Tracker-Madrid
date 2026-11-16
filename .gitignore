@@ -1,0 +1,15 @@
+﻿.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+.env
+.env.*
+!.env.example
+config/config.json
+data/
+backups/
+*.log
+.DS_Store
+Thumbs.db
+.vscode/
