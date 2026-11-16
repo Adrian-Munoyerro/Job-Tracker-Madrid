@@ -1,0 +1,23 @@
+{
+  "locations": [
+    "Madrid"
+  ],
+  "job_titles": [
+    "Helpdesk",
+    "IT Support",
+    "CAU",
+    "Sistemas junior"
+  ],
+  "technologies": [
+    "Windows",
+    "Microsoft 365",
+    "Active Directory",
+    "redes"
+  ],
+  "modalities": [
+    "Presencial",
+    "Híbrido",
+    "Remoto"
+  ],
+  "minimum_score": 3
+}
