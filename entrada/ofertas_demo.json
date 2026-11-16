@@ -1,0 +1,21 @@
+
+[
+  {
+    "company": "Empresa Demo",
+    "title": "Tecnico de Soporte IT",
+    "location": "Madrid",
+    "modality": "Presencial",
+    "source": "demo",
+    "url": "https://example.com/jobs/001",
+    "description": "Soporte de usuarios Windows y Microsoft 365."
+  },
+  {
+    "company": "Empresa Ejemplo",
+    "title": "Junior System Administrator",
+    "location": "Madrid",
+    "modality": "Hibrido",
+    "source": "demo",
+    "url": "https://example.com/jobs/002",
+    "description": "Administracion de sistemas, Active Directory y redes."
+  }
+]
