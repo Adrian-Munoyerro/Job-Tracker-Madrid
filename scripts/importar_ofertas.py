@@ -4,11 +4,33 @@ import argparse
 import json
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlsplit
 
 
 class ErrorDatosOfertas(ValueError):
     """Indica que el JSON no contiene ofertas válidas."""
+
+
+def validar_url(url: str, indice_oferta: int) -> None:
+    """Comprueba que una URL tenga esquema HTTP(S), hostname y puerto válido."""
+    mensaje_error = (
+        f"La URL de la oferta {indice_oferta} debe ser una URL HTTP o HTTPS válida "
+        "con hostname y sin espacios."
+    )
+
+    if any(caracter.isspace() for caracter in url) or "\\" in url:
+        raise ErrorDatosOfertas(mensaje_error)
+
+    try:
+        partes = urlsplit(url)
+        hostname = partes.hostname
+        # Acceder a .port valida que el puerto sea numérico y esté en rango.
+        partes.port
+    except ValueError as error:
+        raise ErrorDatosOfertas(mensaje_error) from error
+
+    if partes.scheme.lower() not in ("http", "https") or not hostname:
+        raise ErrorDatosOfertas(mensaje_error)
 
 
 def validar_ofertas(datos: Any) -> list[dict[str, Any]]:
@@ -29,11 +51,7 @@ def validar_ofertas(datos: Any) -> list[dict[str, Any]]:
                     f"La oferta {indice} debe incluir el campo '{campo}' con un valor no vacío."
                 )
 
-        url = urlparse(oferta["url"].strip())
-        if url.scheme.lower() not in ("http", "https") or not url.netloc:
-            raise ErrorDatosOfertas(
-                f"La URL de la oferta {indice} debe utilizar HTTP o HTTPS y tener un dominio válido."
-            )
+        validar_url(oferta["url"], indice)
 
     return datos
 
@@ -74,8 +92,12 @@ def main() -> int:
         "ruta",
         nargs="?",
         type=Path,
-        default=Path("entrada/ofertas_demo.json"),
-        help="ruta del JSON de ofertas (por defecto: entrada/ofertas_demo.json)",
+        default=Path(__file__).resolve().parent.parent / "entrada" / "ofertas_demo.json",
+        help=(
+            "ruta del JSON de ofertas; por defecto se usa entrada/ofertas_demo.json "
+            "en la raíz del proyecto. Las rutas personalizadas relativas se resuelven "
+            "desde el directorio actual."
+        ),
     )
     argumentos = parser.parse_args()
 
