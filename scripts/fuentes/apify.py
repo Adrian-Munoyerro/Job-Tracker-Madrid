@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from datetime import timedelta
+from typing import Any
 
 from apify_client import ApifyClient
 from apify_client.errors import ApifyApiError, ForbiddenError, NotFoundError, UnauthorizedError
 from dotenv import load_dotenv
 
 
-ACTOR_ID = "igolaizola/infojobs-scraper"
+ACTOR_ID = "HlGZYxGXm8F3553Ji"
+ACTOR_STORE_ID = "igolaizola/infojobs-scraper"
 _RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
 
 
@@ -20,6 +23,10 @@ class ApifyConfigurationError(ValueError):
 
 class ApifyConnectionError(RuntimeError):
     """Indica que Apify no permitió consultar los metadatos del Actor."""
+
+
+class ApifyRunError(RuntimeError):
+    """Indica que la ejecución o la lectura de resultados del Actor falló."""
 
 
 def crear_cliente_apify() -> ApifyClient:
@@ -40,7 +47,14 @@ def crear_cliente_apify() -> ApifyClient:
     return ApifyClient(token=token.strip())
 
 
-def comprobar_conexion_apify() -> dict[str, str]:
+def _leer_metadato(actor_info: object, campo: str) -> object:
+    """Lee un campo de los metadatos como atributo tipado o clave JSON."""
+    if isinstance(actor_info, dict):
+        return actor_info.get(campo)
+    return getattr(actor_info, campo, None)
+
+
+def comprobar_conexion_apify() -> dict[str, str | None]:
     """Consulta los metadatos del Actor y devuelve su identificador y nombre.
 
     Esta comprobación es de solo lectura: consulta ``get()`` y nunca ejecuta
@@ -67,14 +81,98 @@ def comprobar_conexion_apify() -> dict[str, str]:
             f"Error de Apify al consultar el Actor (HTTP {error.status_code})."
         ) from error
 
-    if not isinstance(actor, dict):
-        raise ApifyConnectionError("Apify devolvió metadatos de Actor no válidos.")
+    if actor is None:
+        raise ApifyConnectionError(
+            f"No se encontró el Actor '{ACTOR_ID}' o no está disponible para este token."
+        )
 
-    actor_id = actor.get("id")
-    nombre = actor.get("name")
+    actor_id = _leer_metadato(actor, "id")
+    nombre = _leer_metadato(actor, "name")
+    username = _leer_metadato(actor, "username")
+    title = _leer_metadato(actor, "title")
     if not isinstance(actor_id, str) or not actor_id.strip():
         raise ApifyConnectionError("La respuesta de Apify no incluye el identificador del Actor.")
     if not isinstance(nombre, str) or not nombre.strip():
-        raise ApifyConnectionError("La respuesta de Apify no incluye el nombre del Actor.")
+        raise ApifyConnectionError("La respuesta de Apify no incluye el nombre técnico del Actor.")
+    if not isinstance(username, str) or not username.strip():
+        raise ApifyConnectionError("La respuesta de Apify no incluye el propietario del Actor.")
 
-    return {"id": actor_id, "name": nombre}
+    propietario_esperado, separador, nombre_esperado = ACTOR_STORE_ID.partition("/")
+    if not separador or (username, nombre) != (propietario_esperado, nombre_esperado):
+        raise ApifyConnectionError(
+            "Los metadatos devueltos no corresponden al Actor de Store esperado."
+        )
+    if title is not None and not isinstance(title, str):
+        raise ApifyConnectionError("La respuesta de Apify contiene un título de Actor no válido.")
+
+    return {
+        "id": actor_id,
+        "name": nombre,
+        "username": username,
+        "title": title,
+    }
+
+
+def _resumir_error_apify(error: ApifyApiError, operacion: str) -> str:
+    """Describe un fallo API por estado sin copiar el cuerpo de respuesta."""
+    if isinstance(error, UnauthorizedError):
+        return f"Autenticación de Apify rechazada durante {operacion} (HTTP 401)."
+    if isinstance(error, ForbiddenError):
+        return f"Permisos insuficientes durante {operacion} (HTTP 403)."
+    if isinstance(error, NotFoundError):
+        return f"El recurso de Apify no se encontró durante {operacion} (HTTP 404)."
+    return f"Error de Apify durante {operacion} (HTTP {error.status_code})."
+
+
+def ejecutar_actor_infojobs(
+    run_input: dict[str, Any], max_items: int
+) -> dict[str, Any]:
+    """Ejecuta el Actor, espera su fin y recupera hasta ``max_items`` resultados.
+
+    El Actor debe finalizar con estado ``SUCCEEDED`` y proporcionar un dataset.
+    Los tiempos de ejecución y espera están acotados para esta primera ejecución.
+    """
+    if isinstance(max_items, bool) or not isinstance(max_items, int) or max_items <= 0:
+        raise ValueError("max_items debe ser un entero positivo.")
+
+    cliente = crear_cliente_apify()
+    try:
+        run = cliente.actor(ACTOR_ID).call(
+            run_input=run_input,
+            max_items=max_items,
+            run_timeout=timedelta(minutes=4),
+            wait_duration=timedelta(minutes=5),
+        )
+    except ApifyApiError as error:
+        raise ApifyRunError(_resumir_error_apify(error, "la ejecución del Actor")) from error
+    except Exception as error:
+        raise ApifyRunError("No se pudo completar la ejecución del Actor por un error de conexión.") from error
+
+    if run is None:
+        raise ApifyRunError("Apify no devolvió información de la ejecución del Actor.")
+
+    run_id = _leer_metadato(run, "id")
+    status = _leer_metadato(run, "status")
+    dataset_id = _leer_metadato(run, "default_dataset_id")
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise ApifyRunError("La ejecución no incluye un identificador válido.")
+    if not isinstance(status, str) or not status.strip():
+        raise ApifyRunError("La ejecución no incluye un estado final válido.")
+    if status != "SUCCEEDED":
+        raise ApifyRunError(f"La ejecución del Actor terminó con estado {status}.")
+    if not isinstance(dataset_id, str) or not dataset_id.strip():
+        raise ApifyRunError("La ejecución finalizó sin un dataset de resultados.")
+
+    try:
+        registros = list(cliente.dataset(dataset_id).iterate_items(limit=max_items))
+    except ApifyApiError as error:
+        raise ApifyRunError(_resumir_error_apify(error, "la lectura del dataset")) from error
+    except Exception as error:
+        raise ApifyRunError("No se pudieron recuperar los resultados del dataset.") from error
+
+    return {
+        "run_id": run_id,
+        "dataset_id": dataset_id,
+        "status": status,
+        "records": registros,
+    }

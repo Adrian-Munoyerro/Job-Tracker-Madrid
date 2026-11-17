@@ -5,6 +5,7 @@ from __future__ import annotations
 import sys
 
 from scripts.fuentes.apify import (
+    ACTOR_STORE_ID,
     ApifyConfigurationError,
     ApifyConnectionError,
     comprobar_conexion_apify,
@@ -22,7 +23,11 @@ def main() -> int:
         print(f"No se pudo comprobar la conexión con Apify: {error}", file=sys.stderr)
         return 1
 
-    print(f"Conexión con Apify correcta. Actor: {actor['name']}")
+    nombre_visible = actor["title"] or actor["name"]
+    print(
+        "Conexión con Apify correcta. "
+        f"Actor: {ACTOR_STORE_ID} ({nombre_visible})"
+    )
     return 0
 
 

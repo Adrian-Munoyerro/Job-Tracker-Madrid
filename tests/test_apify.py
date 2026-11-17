@@ -3,18 +3,23 @@
 import unittest
 from pathlib import Path
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import timedelta
 from io import StringIO
 from unittest.mock import Mock, patch
 
 from apify_client.errors import ApifyApiError
+from apify_client._models import ActorResource
 
 from scripts.fuentes import apify
 from scripts.fuentes.apify import (
     ACTOR_ID,
+    ACTOR_STORE_ID,
     ApifyConfigurationError,
     ApifyConnectionError,
+    ApifyRunError,
     comprobar_conexion_apify,
     crear_cliente_apify,
+    ejecutar_actor_infojobs,
 )
 from scripts.comprobar_apify import main as main_comprobar_apify
 
@@ -23,7 +28,8 @@ class CrearClienteApifyTests(unittest.TestCase):
     """Comprueba la configuración sin usar credenciales reales ni red."""
 
     def test_constante_actor(self) -> None:
-        self.assertEqual(ACTOR_ID, "igolaizola/infojobs-scraper")
+        self.assertEqual(ACTOR_ID, "HlGZYxGXm8F3553Ji")
+        self.assertEqual(ACTOR_STORE_ID, "igolaizola/infojobs-scraper")
 
     def test_token_ausente(self) -> None:
         with (
@@ -91,7 +97,12 @@ class ComprobarConexionApifyTests(unittest.TestCase):
     def setUp(self) -> None:
         self.cliente = Mock()
         self.actor = self.cliente.actor.return_value
-        self.actor.get.return_value = {"id": "actor-id", "name": "InfoJobs Scraper"}
+        self.actor.get.return_value = {
+            "id": "HlGZYxGXm8F3553Ji",
+            "name": "infojobs-scraper",
+            "username": "igolaizola",
+            "title": "InfoJobs Scraper",
+        }
 
     def test_conexion_correcta_devuelve_id_y_nombre(self) -> None:
         with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
@@ -99,7 +110,52 @@ class ComprobarConexionApifyTests(unittest.TestCase):
 
         self.cliente.actor.assert_called_once_with(ACTOR_ID)
         self.actor.get.assert_called_once_with()
-        self.assertEqual(resultado, {"id": "actor-id", "name": "InfoJobs Scraper"})
+        self.assertEqual(
+            resultado,
+            {
+                "id": "HlGZYxGXm8F3553Ji",
+                "name": "infojobs-scraper",
+                "username": "igolaizola",
+                "title": "InfoJobs Scraper",
+            },
+        )
+
+    def test_admite_modelo_actor_resource_y_no_compara_el_id_interno(self) -> None:
+        self.actor.get.return_value = ActorResource.model_construct(
+            id="internal-id-distinto-del-store-id",
+            user_id="owner-internal-id",
+            username="igolaizola",
+            name="infojobs-scraper",
+            title="InfoJobs Scraper",
+        )
+
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            resultado = comprobar_conexion_apify()
+
+        self.assertEqual(resultado["id"], "internal-id-distinto-del-store-id")
+        self.assertEqual(resultado["username"], "igolaizola")
+        self.assertEqual(resultado["name"], "infojobs-scraper")
+        self.assertEqual(resultado["title"], "InfoJobs Scraper")
+
+    def test_actor_diferente_no_supera_validacion_de_identidad_store(self) -> None:
+        for campo, valor in (("username", "otra-cuenta"), ("name", "otro-actor")):
+            with self.subTest(campo=campo):
+                self.actor.get.return_value = {
+                    "id": "HlGZYxGXm8F3553Ji",
+                    "name": "infojobs-scraper",
+                    "username": "igolaizola",
+                    "title": "InfoJobs Scraper",
+                    campo: valor,
+                }
+                with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+                    with self.assertRaisesRegex(ApifyConnectionError, "no corresponden"):
+                        comprobar_conexion_apify()
+
+    def test_get_none_se_informa_como_actor_no_encontrado(self) -> None:
+        self.actor.get.return_value = None
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            with self.assertRaisesRegex(ApifyConnectionError, "No se encontró el Actor"):
+                comprobar_conexion_apify()
 
     def test_actor_no_encontrado(self) -> None:
         self.actor.get.side_effect = self._error_api(404)
@@ -131,8 +187,10 @@ class ComprobarConexionApifyTests(unittest.TestCase):
         salida, errores = StringIO(), StringIO()
         with (
             patch("scripts.comprobar_apify.comprobar_conexion_apify", return_value={
-                "id": "actor-id",
-                "name": "InfoJobs Scraper",
+                "id": "HlGZYxGXm8F3553Ji",
+                "name": "infojobs-scraper",
+                "username": "igolaizola",
+                "title": "InfoJobs Scraper",
             }),
             redirect_stdout(salida),
             redirect_stderr(errores),
@@ -140,7 +198,11 @@ class ComprobarConexionApifyTests(unittest.TestCase):
             codigo = main_comprobar_apify()
 
         self.assertEqual(codigo, 0)
-        self.assertEqual(salida.getvalue(), "Conexión con Apify correcta. Actor: InfoJobs Scraper\n")
+        self.assertEqual(
+            salida.getvalue(),
+            f"Conexión con Apify correcta. Actor: {ACTOR_STORE_ID} "
+            "(InfoJobs Scraper)\n",
+        )
         self.assertEqual(errores.getvalue(), "")
 
     @staticmethod
@@ -156,6 +218,78 @@ class ComprobarConexionApifyTests(unittest.TestCase):
                 return {"error": {"message": "detalle privado"}}
 
         return ApifyApiError(RespuestaFicticia(status_code), 1)
+
+
+class EjecutarActorInfoJobsTests(unittest.TestCase):
+    """Prueba el contrato de ejecución y lectura sin contactar con Apify."""
+
+    def setUp(self) -> None:
+        self.cliente = Mock()
+        self.actor = self.cliente.actor.return_value
+        self.dataset = self.cliente.dataset.return_value
+        self.registros = [{"id": str(indice)} for indice in range(5)]
+        self.dataset.iterate_items.return_value = iter(self.registros)
+        self.actor.call.return_value = {
+            "id": "run-123",
+            "status": "SUCCEEDED",
+            "default_dataset_id": "dataset-456",
+        }
+
+    def test_ejecuta_con_limites_y_recupera_dataset(self) -> None:
+        entrada = {"query": "administrador de sistemas junior", "maxItems": 5}
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            resultado = ejecutar_actor_infojobs(entrada, max_items=5)
+
+        self.cliente.actor.assert_called_once_with(ACTOR_ID)
+        self.actor.call.assert_called_once_with(
+            run_input=entrada,
+            max_items=5,
+            run_timeout=timedelta(minutes=4),
+            wait_duration=timedelta(minutes=5),
+        )
+        self.cliente.dataset.assert_called_once_with("dataset-456")
+        self.dataset.iterate_items.assert_called_once_with(limit=5)
+        self.assertEqual(
+            resultado,
+            {
+                "run_id": "run-123",
+                "dataset_id": "dataset-456",
+                "status": "SUCCEEDED",
+                "records": self.registros,
+            },
+        )
+
+    def test_no_hay_ejecucion_devuelta(self) -> None:
+        self.actor.call.return_value = None
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            with self.assertRaisesRegex(ApifyRunError, "no devolvió información"):
+                ejecutar_actor_infojobs({}, max_items=5)
+        self.cliente.dataset.assert_not_called()
+
+    def test_estado_final_fallido_no_recupera_dataset(self) -> None:
+        self.actor.call.return_value["status"] = "FAILED"
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            with self.assertRaisesRegex(ApifyRunError, "estado FAILED"):
+                ejecutar_actor_infojobs({}, max_items=5)
+        self.cliente.dataset.assert_not_called()
+
+    def test_ejecucion_sin_dataset_no_intenta_recuperar_resultados(self) -> None:
+        self.actor.call.return_value["default_dataset_id"] = None
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            with self.assertRaisesRegex(ApifyRunError, "sin un dataset"):
+                ejecutar_actor_infojobs({}, max_items=5)
+        self.cliente.dataset.assert_not_called()
+
+    def test_fallo_api_se_resume_sin_exponer_respuesta(self) -> None:
+        self.actor.call.side_effect = ComprobarConexionApifyTests._error_api(403)
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            with self.assertRaisesRegex(ApifyRunError, "Permisos insuficientes") as error:
+                ejecutar_actor_infojobs({}, max_items=5)
+        self.assertNotIn("detalle privado", str(error.exception))
+
+    def test_max_items_debe_ser_positivo(self) -> None:
+        with self.assertRaisesRegex(ValueError, "entero positivo"):
+            ejecutar_actor_infojobs({}, max_items=0)
 
 if __name__ == "__main__":
     unittest.main()
