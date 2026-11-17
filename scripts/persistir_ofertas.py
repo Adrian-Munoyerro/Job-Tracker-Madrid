@@ -233,8 +233,11 @@ def persistir_ofertas(
         else:
             nuevos_registros.append(_nuevo_registro(ofertas_combinadas[indice], momento))
 
-    actualizados: set[int] = set()
-    nuevas = sum(indice >= len(registros_anteriores) for indice in indices_conservados)
+    ofertas_actualizadas_por_posicion: dict[int, dict[str, Any]] = {}
+    indices_nuevas = [
+        indice for indice in indices_conservados if indice >= len(registros_anteriores)
+    ]
+    nuevas_ofertas = [deepcopy(ofertas_combinadas[indice]) for indice in indices_nuevas]
     for indice_entrada, oferta in enumerate(ofertas, start=len(registros_anteriores)):
         indice_canonico = indices_duplicados.get(indice_entrada, indice_entrada)
         posicion = posicion_por_indice[indice_canonico]
@@ -242,7 +245,7 @@ def persistir_ofertas(
         registro["last_seen_at"] = momento
         _registrar_deteccion(registro, oferta, momento)
         if indice_canonico < len(registros_anteriores):
-            actualizados.add(posicion)
+            ofertas_actualizadas_por_posicion.setdefault(posicion, deepcopy(oferta))
 
     nuevo_almacenamiento = {
         "schema_version": _SCHEMA_VERSION,
@@ -252,9 +255,13 @@ def persistir_ofertas(
     _escribir_atomico(ruta_almacenamiento, nuevo_almacenamiento, almacenamiento is not None)
 
     return {
-        "nuevas": nuevas,
-        "actualizadas": len(actualizados),
+        # Se conservan los conteos y la clave histórica para compatibilidad.
+        "nuevas": len(nuevas_ofertas),
+        "actualizadas": len(ofertas_actualizadas_por_posicion),
+        "nuevas_ofertas": nuevas_ofertas,
+        "ofertas_actualizadas": list(ofertas_actualizadas_por_posicion.values()),
         "total_almacenado": len(nuevos_registros),
         "posibles_duplicados": posibles,
         "ruta": ruta_almacenamiento,
+        "ruta_almacenamiento": ruta_almacenamiento,
     }

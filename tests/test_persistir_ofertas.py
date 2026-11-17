@@ -46,13 +46,17 @@ class PersistirOfertasTests(unittest.TestCase):
         return json.loads(self.ruta.read_text(encoding="utf-8"))
 
     def test_primera_ejecucion_crea_archivo_y_metadatos(self) -> None:
-        resultado = self.persistir([crear_oferta()])
+        oferta = crear_oferta()
+        resultado = self.persistir([oferta])
         almacen = self.leer_almacenamiento()
 
         self.assertEqual(resultado["nuevas"], 1)
         self.assertEqual(resultado["actualizadas"], 0)
         self.assertEqual(resultado["total_almacenado"], 1)
         self.assertEqual(resultado["ruta"], self.ruta.resolve())
+        self.assertEqual(resultado["ruta_almacenamiento"], self.ruta.resolve())
+        self.assertEqual(resultado["nuevas_ofertas"], [oferta])
+        self.assertEqual(resultado["ofertas_actualizadas"], [])
         self.assertEqual(almacen["schema_version"], 1)
         self.assertEqual(len(almacen["offers"]), 1)
         registro = almacen["offers"][0]
@@ -90,6 +94,8 @@ class PersistirOfertasTests(unittest.TestCase):
         registro = self.leer_almacenamiento()["offers"][0]
         self.assertEqual(resultado["nuevas"], 0)
         self.assertEqual(resultado["actualizadas"], 1)
+        self.assertEqual(resultado["nuevas_ofertas"], [])
+        self.assertEqual(resultado["ofertas_actualizadas"], [oferta])
         self.assertEqual(registro["first_seen_at"], "2026-11-17T10:00:00+00:00")
         self.assertEqual(registro["last_seen_at"], "2026-11-17T11:00:00+00:00")
         self.assertEqual(len(registro["detecciones"]), 1)
@@ -108,6 +114,8 @@ class PersistirOfertasTests(unittest.TestCase):
         self.assertEqual(resultado["nuevas"], 1)
         self.assertEqual(resultado["actualizadas"], 1)
         self.assertEqual(resultado["total_almacenado"], 2)
+        self.assertEqual(resultado["nuevas_ofertas"], [nueva])
+        self.assertEqual(resultado["ofertas_actualizadas"], [crear_oferta()])
 
     def test_duplicados_confirmados_del_lote_no_crean_registros_repetidos(self) -> None:
         primera = crear_oferta()

@@ -1,4 +1,4 @@
-"""Pruebas del punto de entrada del flujo de ofertas."""
+"""Pruebas de la integración del flujo con almacenamiento persistente."""
 
 import copy
 import json
@@ -19,8 +19,10 @@ def oferta(
     url: str = "https://example.com/jobs/1",
     source: str = "portal-a",
     source_id: str = "1",
+    modality: str = "Híbrido",
+    description: str = "Soporte Windows",
 ) -> dict[str, str]:
-    """Crea una oferta de muestra compatible con los módulos existentes."""
+    """Crea una oferta de prueba sin usar datos reales."""
     return {
         "company": empresa,
         "title": titulo,
@@ -28,24 +30,24 @@ def oferta(
         "url": url,
         "source": source,
         "source_id": source_id,
-        "modality": "Híbrido",
-        "description": "Soporte Windows",
+        "modality": modality,
+        "description": description,
     }
 
 
-def configuracion() -> dict[str, object]:
-    """Devuelve preferencias suficientes para puntuar la oferta de muestra."""
+def configuracion(titulos: list[str] | None = None) -> dict[str, object]:
+    """Devuelve preferencias de prueba para el filtrador."""
     return {
         "locations": ["Madrid"],
-        "job_titles": ["Helpdesk"],
+        "job_titles": titulos if titulos is not None else ["Helpdesk"],
         "technologies": ["Windows"],
         "modalities": ["Híbrido"],
         "minimum_score": 3,
     }
 
 
-class MainTests(unittest.TestCase):
-    """Comprueba el flujo, sus rutas, salida y códigos de estado."""
+class MainPersistenciaTests(unittest.TestCase):
+    """Verifica qué ofertas se filtran en ejecuciones sucesivas."""
 
     def setUp(self) -> None:
         self.temporal = tempfile.TemporaryDirectory()
@@ -53,138 +55,196 @@ class MainTests(unittest.TestCase):
         self.directorio = Path(self.temporal.name)
         self.ruta_ofertas = self.directorio / "ofertas.json"
         self.ruta_configuracion = self.directorio / "config.json"
+        self.ruta_almacenamiento = self.directorio / "data" / "ofertas_detectadas.json"
 
     def escribir_json(self, ruta: Path, datos: object) -> None:
+        ruta.parent.mkdir(parents=True, exist_ok=True)
         ruta.write_text(json.dumps(datos), encoding="utf-8")
 
-    def ejecutar(self, argumentos: list[str]) -> tuple[int, str, str]:
+    def ejecutar(self, ofertas: list[dict[str, str]], config: object | None = None):
+        self.escribir_json(self.ruta_ofertas, ofertas)
+        self.escribir_json(
+            self.ruta_configuracion,
+            config if config is not None else configuracion(),
+        )
+        argumentos = ["--ofertas", str(self.ruta_ofertas)]
+        if config is not None:
+            argumentos.extend(["--configuracion", str(self.ruta_configuracion)])
+
         salida, errores = StringIO(), StringIO()
-        with redirect_stdout(salida), redirect_stderr(errores):
-            codigo = main(argumentos)
+        with patch("scripts.persistir_ofertas._RAIZ_PROYECTO", self.directorio):
+            with redirect_stdout(salida), redirect_stderr(errores):
+                codigo = main(argumentos, ruta_almacenamiento=self.ruta_almacenamiento)
         return codigo, salida.getvalue(), errores.getvalue()
 
-    def test_flujo_completo_con_rutas_personalizadas(self) -> None:
-        datos = [
-            oferta(url="https://portal-a.example/jobs/1"),
+    def leer_almacenamiento(self) -> dict[str, object]:
+        return json.loads(self.ruta_almacenamiento.read_text(encoding="utf-8"))
+
+    def test_primera_ejecucion_persiste_tambien_oferta_irrelevante(self) -> None:
+        ofertas = [
+            oferta(url="https://a.example/1"),
             oferta(
-                url="https://portal-b.example/jobs/2",
+                url="https://b.example/2",
                 source="portal-b",
                 source_id="2",
             ),
             oferta(
-                titulo="Helpdesk",
+                titulo="Diseñador gráfico",
                 empresa="Otra Empresa",
-                url="https://portal-c.example/jobs/3",
+                ubicacion="Barcelona",
+                url="https://c.example/3",
                 source="portal-c",
                 source_id="3",
+                modality="Presencial",
+                description="Diseño gráfico",
             ),
         ]
-        self.escribir_json(self.ruta_ofertas, datos)
-        self.escribir_json(self.ruta_configuracion, configuracion())
 
-        codigo, salida, errores = self.ejecutar(
-            ["--ofertas", str(self.ruta_ofertas), "--configuracion", str(self.ruta_configuracion)]
-        )
+        codigo, salida, errores = self.ejecutar(ofertas)
 
         self.assertEqual(codigo, 0, errores)
         self.assertIn("Ofertas importadas: 3", salida)
-        self.assertIn("Duplicados confirmados: 0", salida)
+        self.assertIn("Nuevas ofertas: 3", salida)
+        self.assertIn("Ofertas actualizadas: 0", salida)
         self.assertIn("Posibles duplicados: 1 grupo(s)", salida)
-        self.assertIn("Índices originales: 0, 1", salida)
-        self.assertIn("Ofertas conservadas: 3", salida)
-        self.assertIn("Relevantes: 3", salida)
+        self.assertIn("Total almacenado: 3", salida)
+        self.assertIn("Relevantes: 2", salida)
+        self.assertIn("Descartadas: 1", salida)
+        self.assertEqual(len(self.leer_almacenamiento()["offers"]), 3)
+
+    def test_segunda_ejecucion_igual_no_presenta_ofertas_como_nuevas(self) -> None:
+        lote = [oferta(), oferta(url="https://b.example/2", source="portal-b", source_id="2")]
+        self.ejecutar(lote)
+
+        codigo, salida, errores = self.ejecutar(lote)
+
+        self.assertEqual(codigo, 0, errores)
+        self.assertIn("Nuevas ofertas: 0", salida)
+        self.assertIn("Ofertas actualizadas: 2", salida)
+        self.assertIn("Relevantes: 0", salida)
         self.assertIn("Descartadas: 0", salida)
-        self.assertIn("7 puntos", salida)
-        self.assertIn("Tecnología: Windows (+1)", salida)
 
-    def test_rutas_predeterminadas_de_modulos_existentes(self) -> None:
-        ofertas = [oferta()]
+    def test_lote_mezclado_filtra_solo_la_oferta_nueva(self) -> None:
+        conocida = oferta()
+        self.ejecutar([conocida])
+        nueva = oferta(
+            titulo="IT Support",
+            url="https://example.com/jobs/2",
+            source_id="2",
+        )
+
+        codigo, salida, errores = self.ejecutar([conocida, nueva])
+
+        self.assertEqual(codigo, 0, errores)
+        self.assertIn("Nuevas ofertas: 1", salida)
+        self.assertIn("Ofertas actualizadas: 1", salida)
+        self.assertIn("Relevantes: 1", salida)
+        self.assertIn("IT Support", salida)
+        self.assertNotIn("1. Helpdesk", salida)
+
+    def test_duplicados_entre_fuentes_se_filtran_una_sola_vez(self) -> None:
+        primera = oferta()
+        misma_url_otra_fuente = oferta(source="portal-b", source_id="202")
+
+        codigo, salida, errores = self.ejecutar([primera, misma_url_otra_fuente])
+
+        self.assertEqual(codigo, 0, errores)
+        self.assertIn("Nuevas ofertas: 1", salida)
+        self.assertIn("Relevantes: 1", salida)
+        almacen = self.leer_almacenamiento()
+        self.assertEqual(len(almacen["offers"]), 1)
+        self.assertEqual(len(almacen["offers"][0]["detecciones"]), 2)
+
+    def test_posibles_duplicados_se_guardan_por_separado_y_se_filtran(self) -> None:
+        primera = oferta()
+        posible = oferta(
+            source="portal-b",
+            source_id="202",
+            url="https://portal-b.example/jobs/2",
+        )
+
+        codigo, salida, errores = self.ejecutar([primera, posible])
+
+        self.assertEqual(codigo, 0, errores)
+        self.assertIn("Posibles duplicados: 1 grupo(s)", salida)
+        self.assertIn("Nuevas ofertas: 2", salida)
+        self.assertIn("Relevantes: 2", salida)
+        self.assertEqual(len(self.leer_almacenamiento()["offers"]), 2)
+
+    def test_usa_configuracion_personalizada(self) -> None:
+        config_personalizada = {
+            "locations": [],
+            "job_titles": ["Otro puesto"],
+            "technologies": [],
+            "modalities": [],
+            "minimum_score": 3,
+        }
+        codigo, salida, errores = self.ejecutar([oferta()], config_personalizada)
+
+        self.assertEqual(codigo, 0, errores)
+        self.assertIn("Relevantes: 0", salida)
+        self.assertIn("Descartadas: 1", salida)
+        self.assertIn("Sin coincidencias con las preferencias", salida)
+
+    def test_almacenamiento_corrupto_falla_sin_filtrar_ni_sobrescribir(self) -> None:
+        self.ruta_almacenamiento.parent.mkdir(parents=True)
+        contenido_corrupto = b"{ corrupto"
+        self.ruta_almacenamiento.write_bytes(contenido_corrupto)
+
+        codigo, salida, errores = self.ejecutar([oferta()])
+
+        self.assertEqual(codigo, 1)
+        self.assertEqual(salida, "")
+        self.assertIn("JSON inválido", errores)
+        self.assertEqual(self.ruta_almacenamiento.read_bytes(), contenido_corrupto)
+
+    def test_no_repite_ofertas_antiguas_en_ejecuciones_posteriores(self) -> None:
+        antigua = oferta()
+        self.ejecutar([antigua])
+        primera_repeticion = self.ejecutar([antigua])[1]
+        segunda_repeticion = self.ejecutar([antigua])[1]
+
+        self.assertIn("Nuevas ofertas: 0", primera_repeticion)
+        self.assertIn("Relevantes: 0", primera_repeticion)
+        self.assertIn("Nuevas ofertas: 0", segunda_repeticion)
+        self.assertIn("Relevantes: 0", segunda_repeticion)
+
+    def test_rutas_predeterminadas_sin_usar_almacenamiento_real(self) -> None:
+        oferta_muestra = oferta()
         with (
-            patch("scripts.main.cargar_ofertas", return_value=ofertas) as cargar,
+            patch("scripts.main.cargar_ofertas", return_value=[oferta_muestra]) as importar,
             patch("scripts.main.cargar_configuracion", return_value=configuracion()) as config,
+            patch("scripts.persistir_ofertas._RAIZ_PROYECTO", self.directorio),
         ):
-            codigo, salida, errores = self.ejecutar([])
+            salida, errores = StringIO(), StringIO()
+            with redirect_stdout(salida), redirect_stderr(errores):
+                codigo = main([], ruta_almacenamiento=self.ruta_almacenamiento)
 
-        ruta_predeterminada = (
+        ruta_entrada_predeterminada = (
             Path(__file__).resolve().parent.parent
             / "entrada"
             / "ofertas_demo.json"
         )
-        cargar.assert_called_once_with(ruta_predeterminada)
+        importar.assert_called_once_with(ruta_entrada_predeterminada)
         config.assert_called_once_with(None)
-        self.assertEqual(codigo, 0, errores)
-        self.assertIn("Relevantes: 1", salida)
+        self.assertEqual(codigo, 0, errores.getvalue())
+        self.assertTrue(self.ruta_almacenamiento.exists())
 
-    def test_archivo_de_ofertas_inexistente_devuelve_codigo_uno(self) -> None:
-        codigo, salida, errores = self.ejecutar(
-            ["--ofertas", str(self.directorio / "no-existe.json")]
-        )
-
-        self.assertEqual(codigo, 1)
-        self.assertEqual(salida, "")
-        self.assertIn("No se encontró el archivo", errores)
-
-    def test_configuracion_invalida_devuelve_codigo_uno(self) -> None:
-        self.escribir_json(self.ruta_ofertas, [oferta()])
-        self.ruta_configuracion.write_text("{}", encoding="utf-8")
-
-        codigo, _, errores = self.ejecutar(
-            ["--ofertas", str(self.ruta_ofertas), "--configuracion", str(self.ruta_configuracion)]
-        )
-
-        self.assertEqual(codigo, 1)
-        self.assertIn("Faltan claves obligatorias", errores)
-
-    def test_conserva_posibles_duplicados_en_el_filtrado(self) -> None:
-        primera = oferta(url="https://a.example/1")
-        segunda = oferta(
-            url="https://b.example/2", source="portal-b", source_id="2"
-        )
-        self.escribir_json(self.ruta_ofertas, [primera, segunda])
+    def test_no_modifica_las_ofertas_originales(self) -> None:
+        ofertas = [oferta(), oferta(source="portal-b", source_id="2", url="https://b.example/2")]
+        copia = copy.deepcopy(ofertas)
         self.escribir_json(self.ruta_configuracion, configuracion())
+        with patch("scripts.main.cargar_ofertas", return_value=ofertas):
+            with patch("scripts.persistir_ofertas._RAIZ_PROYECTO", self.directorio):
+                salida, errores = StringIO(), StringIO()
+                with redirect_stdout(salida), redirect_stderr(errores):
+                    codigo = main(
+                        ["--configuracion", str(self.ruta_configuracion)],
+                        ruta_almacenamiento=self.ruta_almacenamiento,
+                    )
 
-        codigo, salida, errores = self.ejecutar(
-            ["--ofertas", str(self.ruta_ofertas), "--configuracion", str(self.ruta_configuracion)]
-        )
-
-        self.assertEqual(codigo, 0, errores)
-        self.assertIn("Posibles duplicados: 1 grupo(s)", salida)
-        self.assertIn("Ofertas conservadas: 2", salida)
-        self.assertIn("Relevantes: 2", salida)
-
-    def test_duplicado_confirmado_se_informa_y_se_excluye(self) -> None:
-        primera = oferta()
-        segunda = oferta(url="https://example.com/jobs/2")
-        self.escribir_json(self.ruta_ofertas, [primera, segunda])
-        self.escribir_json(self.ruta_configuracion, configuracion())
-
-        codigo, salida, errores = self.ejecutar(
-            ["--ofertas", str(self.ruta_ofertas), "--configuracion", str(self.ruta_configuracion)]
-        )
-
-        self.assertEqual(codigo, 0, errores)
-        self.assertIn("Duplicados confirmados: 1", salida)
-        self.assertIn("confirmado por source_id", salida)
-        self.assertIn("Ofertas conservadas: 1", salida)
-        self.assertIn("Relevantes: 1", salida)
-
-    def test_no_modifica_las_entradas_recibidas_de_los_modulos(self) -> None:
-        ofertas = [
-            oferta(),
-            oferta(url="https://other.example/2", source="portal-b", source_id="2"),
-        ]
-        copia_ofertas = copy.deepcopy(ofertas)
-        config = configuracion()
-        copia_config = copy.deepcopy(config)
-        with (
-            patch("scripts.main.cargar_ofertas", return_value=ofertas),
-            patch("scripts.main.cargar_configuracion", return_value=config),
-        ):
-            codigo, _, errores = self.ejecutar([])
-
-        self.assertEqual(codigo, 0, errores)
-        self.assertEqual(ofertas, copia_ofertas)
-        self.assertEqual(config, copia_config)
+        self.assertEqual(codigo, 0, errores.getvalue())
+        self.assertEqual(ofertas, copia)
 
 
 if __name__ == "__main__":

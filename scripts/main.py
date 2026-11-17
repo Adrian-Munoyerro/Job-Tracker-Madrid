@@ -3,13 +3,13 @@
 import argparse
 from pathlib import Path
 import sys
-from typing import Sequence, TextIO
+from typing import Sequence
 
 from scripts import importar_ofertas
 from scripts.cargar_configuracion import ConfiguracionError, cargar_configuracion
-from scripts.deduplicar_ofertas import DeduplicacionError, deduplicar_ofertas
 from scripts.filtrar_ofertas import filtrar_ofertas, mostrar_resultados
 from scripts.importar_ofertas import ErrorDatosOfertas, cargar_ofertas
+from scripts.persistir_ofertas import PersistenciaError, persistir_ofertas
 
 
 def _ruta_ofertas_predeterminada() -> Path:
@@ -21,35 +21,11 @@ def _ruta_ofertas_predeterminada() -> Path:
     )
 
 
-def _mostrar_deduplicacion(
-    duplicadas_confirmadas: list[dict[str, object]],
-    posibles_duplicados: list[dict[str, object]],
-    ofertas_conservadas: list[dict[str, object]],
-    salida: TextIO,
-) -> None:
-    """Muestra conteos y trazabilidad devuelta por el módulo deduplicador."""
-    print(f"Duplicados confirmados: {len(duplicadas_confirmadas)}", file=salida)
-    for duplicado in duplicadas_confirmadas:
-        print(
-            "  - Índice {indice}: confirmado por {criterio}; conservado índice "
-            "{conservado}; clave {clave}".format(
-                indice=duplicado["indice_original"],
-                criterio=duplicado["criterio"],
-                conservado=duplicado["indice_conservado"],
-                clave=duplicado["clave"],
-            ),
-            file=salida,
-        )
-
-    print(f"Posibles duplicados: {len(posibles_duplicados)} grupo(s)", file=salida)
-    for grupo in posibles_duplicados:
-        indices = ", ".join(str(indice) for indice in grupo["indices_originales"])
-        print(f"  - Índices originales: {indices}", file=salida)
-
-    print(f"Ofertas conservadas: {len(ofertas_conservadas)}", file=salida)
-
-
-def main(argv: Sequence[str] | None = None) -> int:
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    ruta_almacenamiento: str | Path | None = None,
+) -> int:
     """Ejecuta el flujo completo y devuelve un código de salida comprobable.
 
     ``argv`` puede proporcionarse desde una prueba; si se omite, se leen los
@@ -77,15 +53,24 @@ def main(argv: Sequence[str] | None = None) -> int:
     try:
         ofertas = cargar_ofertas(ruta_ofertas)
         configuracion = cargar_configuracion(argumentos.configuracion)
-        conservadas, confirmadas, posibles = deduplicar_ofertas(ofertas)
+        estado = persistir_ofertas(ofertas, ruta_almacenamiento)
 
-        importar_ofertas.mostrar_ofertas(ofertas)
-        _mostrar_deduplicacion(confirmadas, posibles, conservadas, salida)
+        nuevas = estado["nuevas_ofertas"]
+        actualizadas = estado["ofertas_actualizadas"]
+        duplicadas_confirmadas = max(0, len(ofertas) - len(nuevas) - len(actualizadas))
+        posibles = estado["posibles_duplicados"]
+        print(f"Ofertas importadas: {len(ofertas)}", file=salida)
+        print(f"Nuevas ofertas: {len(nuevas)}", file=salida)
+        print(f"Ofertas actualizadas: {len(actualizadas)}", file=salida)
+        print(f"Duplicados confirmados: {duplicadas_confirmadas}", file=salida)
+        print(f"Posibles duplicados: {len(posibles)} grupo(s)", file=salida)
+        print(f"Total almacenado: {estado['total_almacenado']}", file=salida)
+        print(f"Almacenamiento: {estado['ruta_almacenamiento']}", file=salida)
 
-        resultados = filtrar_ofertas(conservadas, configuracion)
+        resultados = filtrar_ofertas(nuevas, configuracion)
         mostrar_resultados(resultados)
     except (FileNotFoundError, OSError, ErrorDatosOfertas, ConfiguracionError,
-            DeduplicacionError, ValueError) as error:
+            PersistenciaError, ValueError) as error:
         print(f"Error al procesar ofertas: {error}", file=errores)
         return 1
 
