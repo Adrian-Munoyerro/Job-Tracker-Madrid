@@ -43,6 +43,7 @@ def configuracion(titulos: list[str] | None = None) -> dict[str, object]:
         "technologies": ["Windows"],
         "modalities": ["Híbrido"],
         "minimum_score": 3,
+        "max_experience_years": 2,
     }
 
 
@@ -178,6 +179,7 @@ class MainPersistenciaTests(unittest.TestCase):
             "technologies": [],
             "modalities": [],
             "minimum_score": 3,
+            "max_experience_years": 2,
         }
         codigo, salida, errores = self.ejecutar([oferta()], config_personalizada)
 

@@ -1,7 +1,8 @@
 """Filtra ofertas de empleo aplicando preferencias configurables y puntuación."""
 
-from typing import Any
 import unicodedata
+import re
+from typing import Any
 
 
 def normalizar_texto(texto: str) -> str:
@@ -36,6 +37,36 @@ def _textos_tecnicos(oferta: dict[str, Any]) -> str:
     return " ".join(partes)
 
 
+_PATRON_EXPERIENCIA = re.compile(r"^(al menos|mas de)\s+(\d+)\s+anos?$")
+_EXPERIENCIA_CERO = {
+    "no requerida",
+    "sin experiencia",
+    "no se requiere experiencia",
+}
+
+
+def _interpretar_experiencia(valor: object) -> int | None:
+    """Devuelve años mínimos solo para formatos explícitos y reconocidos.
+
+    ``más de N años`` se interpreta conservadoramente como al menos N+1 años.
+    Los textos ambiguos, vacíos o ausentes devuelven None y quedan pendientes.
+    """
+    if not isinstance(valor, str) or not valor.strip():
+        return None
+
+    texto = " ".join(normalizar_texto(valor).split())
+    if texto in _EXPERIENCIA_CERO:
+        return 0
+
+    coincidencia = _PATRON_EXPERIENCIA.fullmatch(texto)
+    if coincidencia is None:
+        return None
+
+    tipo_requisito, cantidad = coincidencia.groups()
+    anios = int(cantidad)
+    return anios + 1 if tipo_requisito == "mas de" else anios
+
+
 def filtrar_ofertas(
     ofertas: list[dict[str, Any]], configuracion: dict[str, Any]
 ) -> dict[str, list[dict[str, Any]]]:
@@ -58,6 +89,16 @@ def filtrar_ofertas(
     if not isinstance(puntuacion_minima, int) or isinstance(puntuacion_minima, bool):
         raise ValueError("La configuración 'minimum_score' debe ser un entero.")
 
+    max_experiencia = configuracion.get("max_experience_years", 2)
+    if max_experiencia is not None and (
+        not isinstance(max_experiencia, int)
+        or isinstance(max_experiencia, bool)
+        or max_experiencia < 0
+    ):
+        raise ValueError(
+            "La configuración 'max_experience_years' debe ser un entero no negativo o None."
+        )
+
     resultado: dict[str, list[dict[str, Any]]] = {
         "relevantes": [],
         "descartadas": [],
@@ -66,6 +107,19 @@ def filtrar_ofertas(
     for oferta in ofertas:
         puntuacion = 0
         motivos: list[str] = []
+        anios_experiencia = _interpretar_experiencia(oferta.get("experience"))
+        supera_limite_experiencia = (
+            max_experiencia is not None
+            and anios_experiencia is not None
+            and anios_experiencia > max_experiencia
+        )
+        if supera_limite_experiencia:
+            motivos.append(
+                f"Experiencia: {oferta['experience']} "
+                f"(supera el límite de {max_experiencia} años)"
+            )
+        elif anios_experiencia is None:
+            motivos.append("Experiencia no indicada o pendiente de revisión")
 
         for clave, campo, etiqueta in (
             ("job_titles", "title", "Puesto"),
@@ -86,12 +140,21 @@ def filtrar_ofertas(
                 puntuacion += 1
                 motivos.append(f"Tecnología: {tecnologia} (+1)")
 
+        if puntuacion == 0:
+            motivos.append("Sin coincidencias con las preferencias")
+
         registro = {
             "oferta": dict(oferta),
             "puntuacion": puntuacion,
-            "motivos": motivos or ["Sin coincidencias con las preferencias"],
+            "motivos": motivos,
         }
-        categoria = "relevantes" if puntuacion >= puntuacion_minima else "descartadas"
+        categoria = (
+            "descartadas"
+            if supera_limite_experiencia
+            else "relevantes"
+            if puntuacion >= puntuacion_minima
+            else "descartadas"
+        )
         resultado[categoria].append(registro)
 
     return resultado

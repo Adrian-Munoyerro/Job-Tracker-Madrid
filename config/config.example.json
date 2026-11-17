@@ -19,5 +19,6 @@
     "Híbrido",
     "Remoto"
   ],
-  "minimum_score": 3
+  "minimum_score": 3,
+  "max_experience_years": 2
 }

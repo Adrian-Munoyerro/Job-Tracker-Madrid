@@ -21,6 +21,7 @@ def configuracion_valida() -> dict[str, object]:
         "technologies": ["Windows"],
         "modalities": ["Híbrido"],
         "minimum_score": 3,
+        "max_experience_years": 2,
     }
 
 
@@ -59,7 +60,7 @@ class CargarConfiguracionTests(unittest.TestCase):
             cargar_configuracion(self.ruta)
 
     def test_cada_clave_obligatoria_debe_existir(self) -> None:
-        for clave in (*CLAVES_LISTA, "minimum_score"):
+        for clave in (*CLAVES_LISTA, "minimum_score", "max_experience_years"):
             with self.subTest(clave=clave):
                 datos = configuracion_valida()
                 del datos[clave]
@@ -124,6 +125,23 @@ class CargarConfiguracionTests(unittest.TestCase):
                 self.escribir_json(self.ruta, datos)
 
                 with self.assertRaisesRegex(ConfiguracionError, "entero positivo"):
+                    cargar_configuracion(self.ruta)
+
+    def test_max_experience_years_acepta_cero_o_null(self) -> None:
+        for valor in (0, None):
+            with self.subTest(valor=valor):
+                datos = configuracion_valida()
+                datos["max_experience_years"] = valor
+                self.escribir_json(self.ruta, datos)
+                self.assertEqual(cargar_configuracion(self.ruta), datos)
+
+    def test_max_experience_years_rechaza_valores_invalidos(self) -> None:
+        for valor in (-1, True, False, "2", 2.5):
+            with self.subTest(valor=valor):
+                datos = configuracion_valida()
+                datos["max_experience_years"] = valor
+                self.escribir_json(self.ruta, datos)
+                with self.assertRaisesRegex(ConfiguracionError, "max_experience_years"):
                     cargar_configuracion(self.ruta)
 
     def test_no_admite_claves_desconocidas(self) -> None:

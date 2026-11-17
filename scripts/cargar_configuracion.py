@@ -11,7 +11,7 @@ class ConfiguracionError(ValueError):
 
 _DIRECTORIO_CONFIG = Path(__file__).resolve().parent.parent / "config"
 _CLAVES_LISTA = ("locations", "job_titles", "technologies", "modalities")
-_CLAVES_REQUERIDAS = {*_CLAVES_LISTA, "minimum_score"}
+_CLAVES_REQUERIDAS = {*_CLAVES_LISTA, "minimum_score", "max_experience_years"}
 
 
 def _resolver_ruta(ruta: str | Path | None) -> Path:
@@ -61,6 +61,16 @@ def _validar_configuracion(datos: Any) -> dict[str, Any]:
         or puntuacion_minima <= 0
     ):
         raise ConfiguracionError("'minimum_score' debe ser un entero positivo.")
+
+    max_experiencia = datos["max_experience_years"]
+    if max_experiencia is not None and (
+        not isinstance(max_experiencia, int)
+        or isinstance(max_experiencia, bool)
+        or max_experiencia < 0
+    ):
+        raise ConfiguracionError(
+            "'max_experience_years' debe ser un entero igual o superior a cero o null."
+        )
 
     return datos
 
