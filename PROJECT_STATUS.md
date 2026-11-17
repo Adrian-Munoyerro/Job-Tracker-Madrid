@@ -1,96 +1,75 @@
 # Estado del proyecto — Job-Tracker-Madrid
 
-Checkpoint revisado el 17 de noviembre de 2026. Describe el código y el estado Git observados en esta revisión; las ejecuciones externas no quedan verificadas por el repositorio.
+Actualizado el 17 de noviembre de 2026. Este documento refleja el código y las comprobaciones locales; no acredita disponibilidad externa de Apify.
 
-## 1. Objetivo
+## Objetivo y entorno
 
-Herramienta Python modular para importar, normalizar, filtrar, deduplicar y organizar ofertas de empleo, con el fin de reducir el trabajo repetitivo de una búsqueda laboral. Las ofertas detectadas deben mantenerse separadas de las candidaturas realmente enviadas; el programa no solicita empleos automáticamente.
+Herramienta Python modular para detectar, normalizar, filtrar, deduplicar y organizar ofertas de empleo, manteniendo separadas las ofertas detectadas y las candidaturas enviadas. Entorno local: Windows, VS Code, Python 3.14 y `.venv/`.
 
-## 2. Entorno
+Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openpyxl==3.1.5`. Excel todavía no está integrado en el flujo principal.
 
-- Windows, VS Code y Python 3.14; el entorno virtual del proyecto está en `.venv/`.
-- Dependencias principales fijadas en `requirements.txt`: `apify-client==3.5.1`, `python-dotenv==1.2.4`, `openpyxl==3.1.5` y sus dependencias transitivas.
-- Los módulos de importación, normalización, filtro y persistencia usan principalmente la biblioteca estándar.
+## Arquitectura y funciones implementadas
 
-## 3. Arquitectura actual
+- `scripts/importar_ofertas.py`: carga JSON y valida ofertas y URLs.
+- `scripts/cargar_configuracion.py`: valida estrictamente listas, umbral de puntuación, experiencia y antigüedad de publicación.
+- `scripts/fuentes/infojobs.py`: normaliza resultados InfoJobs y añade procedencia.
+- `scripts/fuentes/apify.py`: crea cliente, comprueba el Actor y ejecuta búsquedas limitadas con errores sanitizados.
+- `scripts/ejecutar_infojobs.py`: CLI independiente con confirmación explícita.
+- `scripts/deduplicar_ofertas.py`: identifica duplicados confirmados y posibles sin fusionar estos últimos.
+- `scripts/persistir_ofertas.py`: mantiene historial, fechas y procedencias en JSON con backup y escritura atómica.
+- `scripts/filtrar_ofertas.py`: puntúa preferencias y aplica límites de experiencia y fecha publicada. Presenta `relevantes`, `descartadas` y `pendientes_revision`.
+- `scripts/main.py`: usa JSON por defecto o Apify InfoJobs; persiste las ofertas antes de filtrar las nuevas.
 
-- `scripts/importar_ofertas.py`: carga JSON, valida lista de ofertas, campos `company`, `title`, `location`, `url` y URL HTTP(S).
-- `scripts/cargar_configuracion.py`: localiza y valida configuración JSON; usa `config.json` si existe y `config.example.json` en caso contrario.
-- `scripts/filtrar_ofertas.py`: normaliza texto para comparar preferencias sin distinguir mayúsculas ni acentos; puntúa puesto, ubicación, modalidad y tecnologías, y aplica el límite de experiencia.
-- `scripts/deduplicar_ofertas.py`: confirma duplicados por origen/ID o URL normalizada; marca coincidencias por empresa, puesto y ubicación como posibles, sin eliminarlas.
-- `scripts/persistir_ofertas.py`: mantiene `data/ofertas_detectadas.json`, con fechas y procedencias; crea backup antes de reemplazar y escribe de forma atómica.
-- `scripts/main.py`: coordina importación JSON, configuración, persistencia y filtrado de ofertas nuevas. Aún no invoca Apify.
-- `scripts/fuentes/infojobs.py`: normaliza registros del Actor al formato común y añade procedencia. No hace llamadas de red.
-- `scripts/fuentes/apify.py`: crea el cliente oficial desde `.env`, consulta metadatos, ejecuta el Actor con límites y lee su dataset.
-- `scripts/comprobar_apify.py`: comprobación de lectura del Actor.
-- `scripts/ejecutar_infojobs.py`: extracción limitada independiente, con confirmación `--confirm-run`, normalización y resumen. No persiste los resultados.
+La antigüedad se calcula exclusivamente desde `published`, interpretando ISO 8601 con zona horaria y convirtiendo a UTC. `updated` no interviene. El límite `max_publication_age_days` descarta publicaciones que exceden el umbral. Un valor `null` desactiva ese descarte, pero una fecha ausente, inválida o sin zona permanece en revisión porque no puede verificarse como reciente. Las ofertas antiguas y pendientes se persisten antes de clasificarse.
 
-## 4. Funcionalidades y límites
+En modo Apify, `main.py` muestra Run ID, estado y que el procesamiento está pendiente inmediatamente tras recibir una ejecución exitosa. Si normalización o persistencia falla, esa salida conserva el Run ID y el proceso termina con error.
 
-- **Importación JSON:** implementada y validada.
-- **Configuración:** esquema estricto; las claves de listas, `minimum_score` y `max_experience_years` son requeridas. El límite acepta entero no negativo o `null`.
-- **Filtrado:** puesto (+3), ubicación (+2), modalidad (+1), tecnologías (+1 por coincidencia) y descarte por experiencia superior al máximo. Experiencia ausente o ambigua queda pendiente y no descarta por sí sola.
-- **Experiencia:** reconoce “No requerida”, “Sin experiencia”, “No se requiere experiencia”, “Al menos N años” y “Más de N años”. “Más de N” se interpreta como mínimo N+1. Otros formatos quedan pendientes de revisión.
-- **Deduplicación y persistencia:** implementadas y cubiertas por pruebas. Los posibles duplicados se conservan separados.
-- **Apify e InfoJobs:** cliente, consulta de metadatos, ejecución limitada, lectura del dataset y normalizador están implementados. La CLI de extracción es independiente de `main.py`.
-- **Ejecución real:** el código contempla `max_items=5`, límite `maxItems=5`, timeout de ejecución de 4 minutos y espera máxima de 5 minutos. Esta revisión no inició ningún Actor ni verificó una extracción externa. Una extracción de cinco resultados fue reportada anteriormente, pero no se puede confirmar con los archivos revisados.
-- **Excel:** `openpyxl` está instalado, pero aún no hay integración de actualización/seguimiento comprobada en el flujo principal.
+## Ejecución
 
-## 5. Integración Apify
+JSON, fuente predeterminada:
 
-- ID interno usado por el cliente: `HlGZYxGXm8F3553Ji` (`ACTOR_ID`).
-- Identificador de Store: `igolaizola/infojobs-scraper` (`ACTOR_STORE_ID`). La identidad del Actor se valida con `username` y `name`, no comparando el ID interno con el ID de Store.
-- `crear_cliente_apify()` carga `.env` desde la raíz y obtiene `APIFY_TOKEN`; los mensajes de error no incluyen el token.
-- `ejecutar_actor_infojobs()` exige ejecución `SUCCEEDED` y dataset disponible; pide hasta `max_items` elementos y resume errores sin mostrar respuestas completas.
-- Para iniciar una extracción, la CLI exige confirmación explícita. Las pruebas no usan credenciales ni llaman a la API.
+```powershell
+.\.venv\Scripts\python.exe -m scripts.main
+.\.venv\Scripts\python.exe -m scripts.main --ofertas ruta\ofertas.json --configuracion ruta\config.json
+```
 
-## 6. Pruebas
+Apify requiere confirmación explícita y la búsqueda está limitada a cinco resultados:
 
-- Suite observada en esta revisión: **130 pruebas aprobadas**.
-- Comando desde la raíz (PowerShell):
+```powershell
+.\.venv\Scripts\python.exe -m scripts.main --source apify-infojobs --confirm-run
+```
 
-  ```powershell
-  .\.venv\Scripts\python.exe -m unittest discover -s tests -v
-  ```
+Sin `--confirm-run` no se crea el cliente ni se contacta con Apify. Las pruebas usan mocks y no ejecutan Actors.
 
-- Las pruebas de Apify y extracción usan mocks; no verifican conectividad real, permisos actuales del token ni cambios externos del Actor.
+## Configuración y privacidad
 
-## 7. Configuración y privacidad
+`config/config.example.json` es la plantilla publicable e incluye `max_experience_years: 2` y `max_publication_age_days: 7`. `config/config.json` es la configuración local ignorada por Git; contiene también el nuevo límite de antigüedad. `max_publication_age_days` y `max_experience_years` aceptan enteros no negativos o `null`.
 
-- `config/config.example.json` es la plantilla de configuración publicable; actualmente incluye `max_experience_years: 2`.
-- `config/config.json` contiene la configuración local y está excluido de Git. No copiar sus preferencias personales a documentación pública.
-- `.env.example` es la plantilla sin credenciales reales. `.env` es local y contiene la variable de token; nunca mostrar ni publicar su contenido.
-- `.gitignore` incluye `.env`, `.env.*`, `!.env.example`, `config/config.json`, `data/` y `backups/`. `data/` y `backups/` no se inspeccionaron en esta revisión.
+`.env.example` es plantilla sin credenciales; `.env` es local e ignorado. Nunca mostrar sus valores. El almacenamiento vive en `data/ofertas_detectadas.json` y sus backups en `backups/`; ambos deben permanecer fuera de Git.
 
-## 8. Decisiones que conviene conservar
+Actor interno: `HlGZYxGXm8F3553Ji`. Actor Store: `igolaizola/infojobs-scraper`. El cliente usa el ID interno. No se ha iniciado una ejecución durante esta revisión.
 
-- Mantener separadas importación, normalización, filtrado, deduplicación, persistencia y presentación.
-- Apify se integra mediante el cliente oficial; no implementar scraping que eluda protecciones ni asumir permisos distintos a los autorizados.
-- Las ofertas con experiencia desconocida pasan al filtrado normal con una nota de revisión; no inferir años.
-- Los posibles duplicados no se fusionan automáticamente.
-- La extracción independiente no guarda resultados. Integrarla con `main.py` requiere una decisión y pruebas específicas.
-- Antes de modificar Excel, crear backup, preservar hojas, formatos, fórmulas y validaciones, y verificar el archivo guardado.
-- No marcar candidaturas como enviadas sin confirmación del usuario.
+## Pruebas y estado Git
 
-## 9. Estado Git
+Ejecutar desde PowerShell:
 
-Comprobado antes de crear este checkpoint:
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
 
-- Último commit: `8496b00 feat: add controlled InfoJobs extraction`.
-- Cambios pendientes observados: `config/config.example.json`, `scripts/cargar_configuracion.py`, `scripts/filtrar_ofertas.py`, `tests/test_cargar_configuracion.py`, `tests/test_filtrar_ofertas.py` y `tests/test_main.py`. Corresponden a la incorporación del límite de experiencia máxima y aún no están confirmados.
-- `.env`, `config/config.json`, `data/` y `backups/` no aparecen como cambios porque están ignorados por Git.
-- Este `PROJECT_STATUS.md` se añade después de esa captura y también queda pendiente hasta que se confirme.
+Última suite completa antes de estos cambios: 135 pruebas. Los resultados de la suite posterior se comunicarán al completar esta revisión.
 
-## 10. Siguientes fases
+Último commit observado antes de la integración del orquestador: `852dc03 feat: add configurable experience filtering`. Los cambios actuales no se han confirmado. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
 
-1. Revisar y confirmar por separado los cambios pendientes de experiencia.
-2. Integrar la extracción controlada en el orquestador, conservando confirmación explícita y límites.
-3. Persistir ofertas obtenidas y probar deduplicación entre ejecuciones y fuentes.
-4. Integrar Excel con backup y verificación de formatos, fórmulas y datos.
-5. Incorporar otros portales mediante adaptadores independientes y fuentes autorizadas.
-6. Añadir automatización segura y, más adelante, una interfaz web.
-7. Completar instalación/documentación y preparar publicación segura en GitHub.
+## Pendiente
 
-## 11. Instrucciones para nuevas conversaciones de Codex
+1. Validar una extracción real solo con confirmación explícita y revisar sus resultados.
+2. Probar deduplicación entre ejecuciones y fuentes con almacenamiento temporal.
+3. Integrar Excel con backup, preservación de hojas, formatos, fórmulas y validaciones.
+4. Añadir otros portales mediante adaptadores independientes y fuentes autorizadas.
+5. Evaluar automatización e interfaz web futura.
+6. Completar documentación de instalación y preparar publicación segura en GitHub.
 
-Leer primero `AGENTS.md` y `PROJECT_STATUS.md`; revisar `git status` y `git log` antes de cambiar archivos. Ejecutar la suite existente y comunicar el resultado real. Trabajar paso a paso, respetar la arquitectura y los archivos ignorados, no revelar secretos ni datos personales, y no ejecutar Actors sin confirmación explícita del usuario.
+## Instrucciones para nuevas conversaciones
+
+Leer primero `AGENTS.md` y este archivo; revisar `git status` y `git log`, verificar interfaces y ejecutar pruebas antes de cambiar código. Trabajar paso a paso, proteger archivos locales y secretos. No ejecutar Actors sin confirmación explícita.

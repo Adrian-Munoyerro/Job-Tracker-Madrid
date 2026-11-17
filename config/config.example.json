@@ -20,5 +20,6 @@
     "Remoto"
   ],
   "minimum_score": 3,
-  "max_experience_years": 2
+  "max_experience_years": 2,
+  "max_publication_age_days": 7
 }

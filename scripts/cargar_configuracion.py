@@ -11,7 +11,12 @@ class ConfiguracionError(ValueError):
 
 _DIRECTORIO_CONFIG = Path(__file__).resolve().parent.parent / "config"
 _CLAVES_LISTA = ("locations", "job_titles", "technologies", "modalities")
-_CLAVES_REQUERIDAS = {*_CLAVES_LISTA, "minimum_score", "max_experience_years"}
+_CLAVES_REQUERIDAS = {
+    *_CLAVES_LISTA,
+    "minimum_score",
+    "max_experience_years",
+    "max_publication_age_days",
+}
 
 
 def _resolver_ruta(ruta: str | Path | None) -> Path:
@@ -70,6 +75,16 @@ def _validar_configuracion(datos: Any) -> dict[str, Any]:
     ):
         raise ConfiguracionError(
             "'max_experience_years' debe ser un entero igual o superior a cero o null."
+        )
+
+    max_antiguedad_publicacion = datos["max_publication_age_days"]
+    if max_antiguedad_publicacion is not None and (
+        not isinstance(max_antiguedad_publicacion, int)
+        or isinstance(max_antiguedad_publicacion, bool)
+        or max_antiguedad_publicacion < 0
+    ):
+        raise ConfiguracionError(
+            "'max_publication_age_days' debe ser un entero igual o superior a cero o null."
         )
 
     return datos

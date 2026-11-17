@@ -3,6 +3,7 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -22,6 +23,7 @@ def configuracion_valida() -> dict[str, object]:
         "modalities": ["Híbrido"],
         "minimum_score": 3,
         "max_experience_years": 2,
+        "max_publication_age_days": 7,
     }
 
 
@@ -60,7 +62,12 @@ class CargarConfiguracionTests(unittest.TestCase):
             cargar_configuracion(self.ruta)
 
     def test_cada_clave_obligatoria_debe_existir(self) -> None:
-        for clave in (*CLAVES_LISTA, "minimum_score", "max_experience_years"):
+        for clave in (
+            *CLAVES_LISTA,
+            "minimum_score",
+            "max_experience_years",
+            "max_publication_age_days",
+        ):
             with self.subTest(clave=clave):
                 datos = configuracion_valida()
                 del datos[clave]
@@ -144,6 +151,23 @@ class CargarConfiguracionTests(unittest.TestCase):
                 with self.assertRaisesRegex(ConfiguracionError, "max_experience_years"):
                     cargar_configuracion(self.ruta)
 
+    def test_max_publication_age_days_acepta_entero_cero_y_null(self) -> None:
+        for valor in (0, 7, None):
+            with self.subTest(valor=valor):
+                datos = configuracion_valida()
+                datos["max_publication_age_days"] = valor
+                self.escribir_json(self.ruta, datos)
+                self.assertEqual(cargar_configuracion(self.ruta), datos)
+
+    def test_max_publication_age_days_rechaza_valores_invalidos(self) -> None:
+        for valor in (-1, True, False, "7", 2.5):
+            with self.subTest(valor=valor):
+                datos = configuracion_valida()
+                datos["max_publication_age_days"] = valor
+                self.escribir_json(self.ruta, datos)
+                with self.assertRaisesRegex(ConfiguracionError, "max_publication_age_days"):
+                    cargar_configuracion(self.ruta)
+
     def test_no_admite_claves_desconocidas(self) -> None:
         datos = configuracion_valida()
         datos["extra"] = "valor"
@@ -201,6 +225,7 @@ class CargarConfiguracionTests(unittest.TestCase):
                 "location": "Madrid",
                 "modality": "Híbrido",
                 "description": "Soporte Windows",
+                "published": datetime.now(timezone.utc).isoformat(),
             }
         ]
 

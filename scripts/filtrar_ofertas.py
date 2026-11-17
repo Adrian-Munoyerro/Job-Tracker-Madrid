@@ -1,5 +1,6 @@
 """Filtra ofertas de empleo aplicando preferencias configurables y puntuación."""
 
+from datetime import datetime, timedelta, timezone
 import unicodedata
 import re
 from typing import Any
@@ -67,6 +68,27 @@ def _interpretar_experiencia(valor: object) -> int | None:
     return anios + 1 if tipo_requisito == "mas de" else anios
 
 
+def _interpretar_fecha_publicacion(valor: object) -> datetime | None:
+    """Parsea una fecha ISO 8601 solo si incluye una zona horaria válida."""
+    if not isinstance(valor, str) or not valor.strip():
+        return None
+    texto = valor.strip()
+    if texto.endswith("Z"):
+        texto = f"{texto[:-1]}+00:00"
+    try:
+        fecha = datetime.fromisoformat(texto)
+    except ValueError:
+        return None
+    if fecha.tzinfo is None or fecha.utcoffset() is None:
+        return None
+    return fecha.astimezone(timezone.utc)
+
+
+def _ahora_utc() -> datetime:
+    """Devuelve la hora actual con zona UTC para comparar fechas publicadas."""
+    return datetime.now(timezone.utc)
+
+
 def filtrar_ofertas(
     ofertas: list[dict[str, Any]], configuracion: dict[str, Any]
 ) -> dict[str, list[dict[str, Any]]]:
@@ -99,14 +121,45 @@ def filtrar_ofertas(
             "La configuración 'max_experience_years' debe ser un entero no negativo o None."
         )
 
+    max_antiguedad_publicacion = configuracion.get("max_publication_age_days", 7)
+    if max_antiguedad_publicacion is not None and (
+        not isinstance(max_antiguedad_publicacion, int)
+        or isinstance(max_antiguedad_publicacion, bool)
+        or max_antiguedad_publicacion < 0
+    ):
+        raise ValueError(
+            "La configuración 'max_publication_age_days' debe ser un entero "
+            "no negativo o None."
+        )
+
     resultado: dict[str, list[dict[str, Any]]] = {
         "relevantes": [],
         "descartadas": [],
+        "pendientes_revision": [],
     }
+
+    ahora = _ahora_utc() if max_antiguedad_publicacion is not None else None
 
     for oferta in ofertas:
         puntuacion = 0
         motivos: list[str] = []
+        fecha_publicacion = _interpretar_fecha_publicacion(oferta.get("published"))
+        publicacion_desconocida = fecha_publicacion is None
+        publicacion_antigua = (
+            max_antiguedad_publicacion is not None
+            and fecha_publicacion is not None
+            and ahora is not None
+            and ahora - fecha_publicacion > timedelta(days=max_antiguedad_publicacion)
+        )
+        if publicacion_antigua:
+            motivos.append(
+                f"Publicación: supera el límite de {max_antiguedad_publicacion} días"
+            )
+        elif publicacion_desconocida:
+            motivos.append(
+                "Fecha de publicación ausente o inválida; pendiente de revisión"
+            )
+
         anios_experiencia = _interpretar_experiencia(oferta.get("experience"))
         supera_limite_experiencia = (
             max_experiencia is not None
@@ -148,23 +201,29 @@ def filtrar_ofertas(
             "puntuacion": puntuacion,
             "motivos": motivos,
         }
-        categoria = (
-            "descartadas"
-            if supera_limite_experiencia
-            else "relevantes"
-            if puntuacion >= puntuacion_minima
-            else "descartadas"
-        )
+        if publicacion_desconocida:
+            categoria = "pendientes_revision"
+        elif publicacion_antigua or supera_limite_experiencia:
+            categoria = "descartadas"
+        elif puntuacion < puntuacion_minima:
+            categoria = "descartadas"
+        else:
+            categoria = "relevantes"
         resultado[categoria].append(registro)
 
     return resultado
 
 
 def mostrar_resultados(resultados: dict[str, list[dict[str, Any]]]) -> None:
-    """Imprime las ofertas relevantes y descartadas con puntuaciones y motivos."""
-    for categoria in ("relevantes", "descartadas"):
-        registros = resultados[categoria]
-        print(f"{categoria.capitalize()}: {len(registros)}")
+    """Imprime ofertas relevantes, descartadas y pendientes de revisión."""
+    etiquetas = {
+        "relevantes": "Relevantes",
+        "descartadas": "Descartadas",
+        "pendientes_revision": "Pendientes de revisión",
+    }
+    for categoria, etiqueta in etiquetas.items():
+        registros = resultados.get(categoria, [])
+        print(f"{etiqueta}: {len(registros)}")
         for registro in registros:
             oferta = registro["oferta"]
             titulo = oferta.get("title", "(sin título)")

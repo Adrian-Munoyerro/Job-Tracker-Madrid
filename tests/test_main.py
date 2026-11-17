@@ -5,11 +5,16 @@ import json
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 from io import StringIO
 from pathlib import Path
 from unittest.mock import patch
 
 from scripts.main import main
+from scripts.ejecutar_infojobs import MAX_ITEMS, RUN_INPUT
+from scripts.fuentes.apify import ApifyRunError
+from scripts.fuentes.infojobs import InfoJobsDataError, normalizar_ofertas_infojobs
+from scripts.persistir_ofertas import PersistenciaError
 
 
 def oferta(
@@ -32,6 +37,7 @@ def oferta(
         "source_id": source_id,
         "modality": modality,
         "description": description,
+        "published": datetime.now(timezone.utc).isoformat(),
     }
 
 
@@ -44,6 +50,7 @@ def configuracion(titulos: list[str] | None = None) -> dict[str, object]:
         "modalities": ["Híbrido"],
         "minimum_score": 3,
         "max_experience_years": 2,
+        "max_publication_age_days": None,
     }
 
 
@@ -69,8 +76,7 @@ class MainPersistenciaTests(unittest.TestCase):
             config if config is not None else configuracion(),
         )
         argumentos = ["--ofertas", str(self.ruta_ofertas)]
-        if config is not None:
-            argumentos.extend(["--configuracion", str(self.ruta_configuracion)])
+        argumentos.extend(["--configuracion", str(self.ruta_configuracion)])
 
         salida, errores = StringIO(), StringIO()
         with patch("scripts.persistir_ofertas._RAIZ_PROYECTO", self.directorio):
@@ -80,6 +86,49 @@ class MainPersistenciaTests(unittest.TestCase):
 
     def leer_almacenamiento(self) -> dict[str, object]:
         return json.loads(self.ruta_almacenamiento.read_text(encoding="utf-8"))
+
+    @staticmethod
+    def registro_infojobs(experiencia: str = "Al menos 1 año") -> dict[str, object]:
+        return {
+            "author": {"name": "Empresa Demo"},
+            "title": "Helpdesk",
+            "city": "Madrid",
+            "province": {"value": "Madrid"},
+            "link": "https://example.com/jobs/infojobs-1",
+            "id": "infojobs-1",
+            "published": "2026-11-17T09:00:00Z",
+            "experienceMin": {"value": experiencia},
+        }
+
+    def estado_persistencia(self, nuevas: list[dict[str, object]]) -> dict[str, object]:
+        return {
+            "nuevas_ofertas": nuevas,
+            "ofertas_actualizadas": [],
+            "total_almacenado": len(nuevas),
+            "posibles_duplicados": [],
+            "ruta_almacenamiento": self.ruta_almacenamiento,
+        }
+
+    def ejecutar_apify_mock(self, respuesta: dict[str, object], *extras: str):
+        salida, errores = StringIO(), StringIO()
+        with (
+            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.main.ejecutar_actor_infojobs", return_value=respuesta) as ejecutar,
+            patch("scripts.main.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
+            redirect_stdout(salida), redirect_stderr(errores),
+        ):
+            codigo = main(
+                ["--source", "apify-infojobs", "--confirm-run", *extras],
+                ruta_almacenamiento=self.ruta_almacenamiento,
+            )
+        return codigo, salida.getvalue(), errores.getvalue(), ejecutar, persistir
+
+    def test_fuente_json_sigue_siendola_predeterminada(self) -> None:
+        codigo, salida, errores = self.ejecutar([oferta()])
+
+        self.assertEqual(codigo, 0, errores)
+        self.assertIn("Ofertas importadas: 1", salida)
+        self.assertNotIn("Fuente: Apify", salida)
 
     def test_primera_ejecucion_persiste_tambien_oferta_irrelevante(self) -> None:
         ofertas = [
@@ -180,6 +229,7 @@ class MainPersistenciaTests(unittest.TestCase):
             "modalities": [],
             "minimum_score": 3,
             "max_experience_years": 2,
+            "max_publication_age_days": None,
         }
         codigo, salida, errores = self.ejecutar([oferta()], config_personalizada)
 
@@ -247,6 +297,144 @@ class MainPersistenciaTests(unittest.TestCase):
 
         self.assertEqual(codigo, 0, errores.getvalue())
         self.assertEqual(ofertas, copia)
+
+    def test_apify_sin_confirmacion_no_inicia_cliente_ni_ejecucion(self) -> None:
+        salida, errores = StringIO(), StringIO()
+        with (
+            patch("scripts.main.ejecutar_actor_infojobs") as ejecutar,
+            patch("scripts.main.cargar_configuracion") as cargar_config,
+            patch("scripts.main.persistir_ofertas") as persistir,
+            redirect_stdout(salida), redirect_stderr(errores),
+        ):
+            codigo = main(["--source", "apify-infojobs"])
+
+        self.assertEqual(codigo, 2)
+        self.assertIn("--confirm-run", errores.getvalue())
+        ejecutar.assert_not_called()
+        cargar_config.assert_not_called()
+        persistir.assert_not_called()
+
+    def test_apify_normaliza_persiste_y_filtra_con_el_limite_de_experiencia(self) -> None:
+        registros = [self.registro_infojobs("Más de 5 años")]
+        respuesta = {
+            "run_id": "run-prueba-1",
+            "dataset_id": "dataset-prueba-1",
+            "status": "SUCCEEDED",
+            "records": registros,
+        }
+        with (
+            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.main.ejecutar_actor_infojobs", return_value=respuesta) as ejecutar,
+            patch("scripts.main.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
+            patch("scripts.main.normalizar_ofertas_infojobs", wraps=normalizar_ofertas_infojobs) as normalizar,
+        ):
+            salida, errores = StringIO(), StringIO()
+            with redirect_stdout(salida), redirect_stderr(errores):
+                codigo = main(
+                    ["--source", "apify-infojobs", "--confirm-run"],
+                    ruta_almacenamiento=self.ruta_almacenamiento,
+                )
+
+        self.assertEqual(codigo, 0, errores.getvalue())
+        ejecutar.assert_called_once_with(RUN_INPUT, max_items=MAX_ITEMS)
+        self.assertEqual(RUN_INPUT["maxItems"], 5)
+        normalizar.assert_called_once()
+        argumentos_normalizador = normalizar.call_args.args
+        metadatos = argumentos_normalizador[1]
+        self.assertEqual(metadatos["run_id"], "run-prueba-1")
+        self.assertTrue(metadatos["captured_at"].endswith("Z"))
+        persistir.assert_called_once()
+        ofertas_normalizadas = persistir.call_args.args[0]
+        self.assertEqual(len(ofertas_normalizadas), 1)
+        self.assertEqual(ofertas_normalizadas[0]["source_run_id"], "run-prueba-1")
+        self.assertEqual(persistir.call_args.args[1], self.ruta_almacenamiento)
+        self.assertIn("Fuente: Apify (InfoJobs)", salida.getvalue())
+        self.assertIn("Run ID de Apify: run-prueba-1", salida.getvalue())
+        self.assertIn("Estado de ejecución: SUCCEEDED", salida.getvalue())
+        self.assertIn("procesamiento todavía está pendiente", salida.getvalue())
+        self.assertIn("Registros recuperados: 1", salida.getvalue())
+        self.assertIn("Ofertas normalizadas: 1", salida.getvalue())
+        self.assertIn("Descartadas: 1", salida.getvalue())
+        self.assertIn("experiencia", salida.getvalue().casefold())
+
+    def test_apify_fallido_no_se_presenta_como_exitoso_ni_expone_secretos(self) -> None:
+        salida, errores = StringIO(), StringIO()
+        with (
+            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.main.ejecutar_actor_infojobs", side_effect=ApifyRunError("HTTP 403")),
+            patch("scripts.main.persistir_ofertas") as persistir,
+            redirect_stdout(salida), redirect_stderr(errores),
+        ):
+            codigo = main(["--source", "apify-infojobs", "--confirm-run"])
+
+        self.assertEqual(codigo, 1)
+        self.assertEqual(salida.getvalue(), "")
+        self.assertIn("HTTP 403", errores.getvalue())
+        self.assertNotIn("token", errores.getvalue().casefold())
+        self.assertNotIn("SUCCEEDED", salida.getvalue())
+        persistir.assert_not_called()
+
+    def test_apify_sin_resultados_se_persiste_y_se_informa(self) -> None:
+        respuesta = {
+            "run_id": "run-vacio",
+            "dataset_id": "dataset-vacio",
+            "status": "SUCCEEDED",
+            "records": [],
+        }
+        codigo, salida, errores, ejecutar, persistir = self.ejecutar_apify_mock(respuesta)
+
+        self.assertEqual(codigo, 0, errores)
+        self.assertIn("Registros recuperados: 0", salida)
+        self.assertIn("Ofertas normalizadas: 0", salida)
+        self.assertIn("cero resultados", salida)
+        ejecutar.assert_called_once_with(RUN_INPUT, max_items=MAX_ITEMS)
+        self.assertEqual(persistir.call_args.args[0], [])
+
+    def test_run_id_y_estado_siguen_visibles_si_falla_la_persistencia(self) -> None:
+        respuesta = {
+            "run_id": "run-persistencia-fallida",
+            "dataset_id": "dataset-1",
+            "status": "SUCCEEDED",
+            "records": [],
+        }
+        salida, errores = StringIO(), StringIO()
+        with (
+            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.main.ejecutar_actor_infojobs", return_value=respuesta),
+            patch("scripts.main.persistir_ofertas", side_effect=PersistenciaError("Error de escritura")),
+            redirect_stdout(salida), redirect_stderr(errores),
+        ):
+            codigo = main(["--source", "apify-infojobs", "--confirm-run"])
+
+        self.assertEqual(codigo, 1)
+        self.assertIn("Run ID de Apify: run-persistencia-fallida", salida.getvalue())
+        self.assertIn("Estado de ejecución: SUCCEEDED", salida.getvalue())
+        self.assertIn("procesamiento todavía está pendiente", salida.getvalue())
+        self.assertNotIn("Relevantes:", salida.getvalue())
+        self.assertIn("Error al procesar ofertas", errores.getvalue())
+
+    def test_run_id_sigue_visible_si_falla_la_normalizacion(self) -> None:
+        respuesta = {
+            "run_id": "run-normalizacion-fallida",
+            "dataset_id": "dataset-1",
+            "status": "SUCCEEDED",
+            "records": [{}],
+        }
+        salida, errores = StringIO(), StringIO()
+        with (
+            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.main.ejecutar_actor_infojobs", return_value=respuesta),
+            patch("scripts.main.normalizar_ofertas_infojobs", side_effect=InfoJobsDataError("Registro inválido")),
+            patch("scripts.main.persistir_ofertas") as persistir,
+            redirect_stdout(salida), redirect_stderr(errores),
+        ):
+            codigo = main(["--source", "apify-infojobs", "--confirm-run"])
+
+        self.assertEqual(codigo, 1)
+        self.assertIn("Run ID de Apify: run-normalizacion-fallida", salida.getvalue())
+        self.assertIn("Estado de ejecución: SUCCEEDED", salida.getvalue())
+        self.assertIn("pendiente", salida.getvalue())
+        persistir.assert_not_called()
 
 
 if __name__ == "__main__":
