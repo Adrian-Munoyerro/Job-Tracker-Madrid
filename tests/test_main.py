@@ -121,7 +121,7 @@ class MainPersistenciaTests(unittest.TestCase):
         salida, errores = StringIO(), StringIO()
         with (
             patch("scripts.main.cargar_configuracion", return_value=configuracion()),
-            patch("scripts.main.ejecutar_actor_infojobs", return_value=respuesta) as ejecutar,
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta) as ejecutar,
             patch("scripts.main.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
             redirect_stdout(salida), redirect_stderr(errores),
         ):
@@ -162,8 +162,8 @@ class MainPersistenciaTests(unittest.TestCase):
             with self.subTest(argumento=argumento):
                 errores = StringIO()
                 with (
-                    patch("scripts.main.cargar_ofertas") as cargar,
-                    patch("scripts.main.ejecutar_actor_infojobs") as ejecutar,
+                    patch("scripts.fuentes.entrada_json.cargar_ofertas") as cargar,
+                    patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar,
                     patch("scripts.main.persistir_ofertas") as persistir,
                     redirect_stderr(errores),
                 ):
@@ -394,7 +394,8 @@ class MainPersistenciaTests(unittest.TestCase):
         codigo, salida, errores = self.ejecutar([oferta()])
 
         self.assertEqual(codigo, 1)
-        self.assertEqual(salida, "")
+        self.assertIn("Fuente json: exito; ofertas=1", salida)
+        self.assertNotIn("Relevantes:", salida)
         self.assertIn("JSON inválido", errores)
         self.assertEqual(self.ruta_almacenamiento.read_bytes(), contenido_corrupto)
 
@@ -412,7 +413,7 @@ class MainPersistenciaTests(unittest.TestCase):
     def test_rutas_predeterminadas_sin_usar_almacenamiento_real(self) -> None:
         oferta_muestra = oferta()
         with (
-            patch("scripts.main.cargar_ofertas", return_value=[oferta_muestra]) as importar,
+            patch("scripts.fuentes.entrada_json.cargar_ofertas", return_value=[oferta_muestra]) as importar,
             patch("scripts.main.cargar_configuracion", return_value=configuracion()) as config,
             patch("scripts.persistir_ofertas._RAIZ_PROYECTO", self.directorio),
         ):
@@ -434,7 +435,7 @@ class MainPersistenciaTests(unittest.TestCase):
         ofertas = [oferta(), oferta(source="portal-b", source_id="2", url="https://b.example/2")]
         copia = copy.deepcopy(ofertas)
         self.escribir_json(self.ruta_configuracion, configuracion())
-        with patch("scripts.main.cargar_ofertas", return_value=ofertas):
+        with patch("scripts.fuentes.entrada_json.cargar_ofertas", return_value=ofertas):
             with patch("scripts.persistir_ofertas._RAIZ_PROYECTO", self.directorio):
                 salida, errores = StringIO(), StringIO()
                 with redirect_stdout(salida), redirect_stderr(errores):
@@ -449,7 +450,7 @@ class MainPersistenciaTests(unittest.TestCase):
     def test_apify_sin_confirmacion_no_inicia_cliente_ni_ejecucion(self) -> None:
         salida, errores = StringIO(), StringIO()
         with (
-            patch("scripts.main.ejecutar_actor_infojobs") as ejecutar,
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar,
             patch("scripts.main.cargar_configuracion") as cargar_config,
             patch("scripts.main.persistir_ofertas") as persistir,
             redirect_stdout(salida), redirect_stderr(errores),
@@ -462,6 +463,131 @@ class MainPersistenciaTests(unittest.TestCase):
         cargar_config.assert_not_called()
         persistir.assert_not_called()
 
+    def test_multi_fuente_persiste_una_vez_el_lote_agregado(self) -> None:
+        json_offer = oferta(url="https://json.example/jobs/1", source="JsonDemo", source_id="j-1")
+        infojobs_offer = oferta(url="https://infojobs.example/jobs/2", source="InfoJobs", source_id="i-2")
+        respuesta = {
+            "run_id": "run-multi",
+            "dataset_id": "dataset-multi",
+            "status": "SUCCEEDED",
+            "records": [{"fake": "record"}],
+        }
+        self.escribir_json(self.ruta_configuracion, configuracion())
+        salida, errores = StringIO(), StringIO()
+        with (
+            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.fuentes.entrada_json.cargar_ofertas", return_value=[json_offer]),
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta),
+            patch(
+                "scripts.fuentes.adaptador_infojobs.normalizar_ofertas_infojobs",
+                return_value=[infojobs_offer],
+            ),
+            patch(
+                "scripts.main.persistir_ofertas",
+                side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas),
+            ) as persistir,
+            redirect_stdout(salida), redirect_stderr(errores),
+        ):
+            codigo = main(
+                [
+                    "--fuentes", "json,infojobs", "--confirm-run",
+                    "--ofertas", str(self.ruta_ofertas),
+                ],
+                ruta_almacenamiento=self.ruta_almacenamiento,
+            )
+
+        self.assertEqual(codigo, 0, errores.getvalue())
+        persistir.assert_called_once()
+        self.assertEqual(persistir.call_args.args[0], [json_offer, infojobs_offer])
+        self.assertIn("Fuente json: exito", salida.getvalue())
+        self.assertIn("Fuente infojobs: exito", salida.getvalue())
+        self.assertIn("Ofertas importadas: 2", salida.getvalue())
+
+    def test_fuente_fallida_no_impide_procesar_la_exitosa_y_devuelve_error(self) -> None:
+        json_offer = oferta(url="https://json.example/jobs/1", source="JsonDemo", source_id="j-1")
+        self.escribir_json(self.ruta_configuracion, configuracion())
+        salida, errores = StringIO(), StringIO()
+        with (
+            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.fuentes.entrada_json.cargar_ofertas", return_value=[json_offer]),
+            patch(
+                "scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs",
+                side_effect=ApifyRunError("HTTP 403"),
+            ),
+            patch("scripts.main.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
+            redirect_stdout(salida), redirect_stderr(errores),
+        ):
+            codigo = main(
+                ["--fuentes", "json,infojobs", "--confirm-run", "--ofertas", str(self.ruta_ofertas)],
+                ruta_almacenamiento=self.ruta_almacenamiento,
+            )
+
+        self.assertEqual(codigo, 1)
+        persistir.assert_called_once_with([json_offer], self.ruta_almacenamiento)
+        self.assertIn("Fuente json: exito", salida.getvalue())
+        self.assertIn("Fuente infojobs: error", errores.getvalue())
+        self.assertIn("HTTP 403", errores.getvalue())
+        self.assertIn("Relevantes:", salida.getvalue())
+
+    def test_si_todas_fallan_no_persiste_ni_filtra_ni_exporta(self) -> None:
+        salida, errores = StringIO(), StringIO()
+        with (
+            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch(
+                "scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs",
+                side_effect=ApifyRunError("HTTP 404"),
+            ),
+            patch("scripts.main.persistir_ofertas") as persistir,
+            patch("scripts.main.filtrar_ofertas") as filtrar,
+            patch("scripts.main.exportar_ofertas_excel") as exportar,
+            redirect_stdout(salida), redirect_stderr(errores),
+        ):
+            codigo = main(
+                ["--fuentes", "infojobs", "--confirm-run"],
+                ruta_almacenamiento=self.ruta_almacenamiento,
+            )
+
+        self.assertEqual(codigo, 1)
+        persistir.assert_not_called()
+        filtrar.assert_not_called()
+        exportar.assert_not_called()
+        self.assertIn("Fuente infojobs: error", errores.getvalue())
+        self.assertIn("Todas las fuentes seleccionadas fallaron", errores.getvalue())
+        self.assertEqual(salida.getvalue(), "")
+
+    def test_confirmacion_de_infojobs_se_valida_antes_de_iniciar_json(self) -> None:
+        salida, errores = StringIO(), StringIO()
+        with (
+            patch("scripts.main.cargar_configuracion") as cargar_config,
+            patch("scripts.fuentes.entrada_json.cargar_ofertas") as cargar_json,
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar,
+            redirect_stdout(salida), redirect_stderr(errores),
+        ):
+            codigo = main(["--fuentes", "json,infojobs"])
+
+        self.assertEqual(codigo, 2)
+        self.assertIn("--confirm-run", errores.getvalue())
+        cargar_config.assert_not_called()
+        cargar_json.assert_not_called()
+        ejecutar.assert_not_called()
+
+    def test_rechaza_argumentos_fuente_ambiguos_o_ruta_json_no_aplicable(self) -> None:
+        for argumentos in (
+            ["--source", "json", "--fuentes", "json"],
+            ["--fuentes", "infojobs", "--confirm-run", "--ofertas", str(self.ruta_ofertas)],
+        ):
+            with self.subTest(argumentos=argumentos):
+                salida, errores = StringIO(), StringIO()
+                with (
+                    patch("scripts.main.cargar_configuracion") as cargar_config,
+                    patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar,
+                    redirect_stdout(salida), redirect_stderr(errores),
+                ):
+                    codigo = main(argumentos)
+                self.assertEqual(codigo, 2)
+                cargar_config.assert_not_called()
+                ejecutar.assert_not_called()
+
     def test_apify_normaliza_persiste_y_filtra_con_el_limite_de_experiencia(self) -> None:
         registros = [self.registro_infojobs("Más de 5 años")]
         respuesta = {
@@ -472,9 +598,9 @@ class MainPersistenciaTests(unittest.TestCase):
         }
         with (
             patch("scripts.main.cargar_configuracion", return_value=configuracion()),
-            patch("scripts.main.ejecutar_actor_infojobs", return_value=respuesta) as ejecutar,
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta) as ejecutar,
             patch("scripts.main.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
-            patch("scripts.main.normalizar_ofertas_infojobs", wraps=normalizar_ofertas_infojobs) as normalizar,
+            patch("scripts.fuentes.adaptador_infojobs.normalizar_ofertas_infojobs", wraps=normalizar_ofertas_infojobs) as normalizar,
         ):
             salida, errores = StringIO(), StringIO()
             with redirect_stdout(salida), redirect_stderr(errores):
@@ -509,7 +635,7 @@ class MainPersistenciaTests(unittest.TestCase):
         salida, errores = StringIO(), StringIO()
         with (
             patch("scripts.main.cargar_configuracion", return_value=configuracion()),
-            patch("scripts.main.ejecutar_actor_infojobs", side_effect=ApifyRunError("HTTP 403")),
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", side_effect=ApifyRunError("HTTP 403")),
             patch("scripts.main.persistir_ofertas") as persistir,
             redirect_stdout(salida), redirect_stderr(errores),
         ):
@@ -548,7 +674,7 @@ class MainPersistenciaTests(unittest.TestCase):
         salida, errores = StringIO(), StringIO()
         with (
             patch("scripts.main.cargar_configuracion", return_value=configuracion()),
-            patch("scripts.main.ejecutar_actor_infojobs", return_value=respuesta),
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta),
             patch("scripts.main.persistir_ofertas", side_effect=PersistenciaError("Error de escritura")),
             redirect_stdout(salida), redirect_stderr(errores),
         ):
@@ -571,8 +697,8 @@ class MainPersistenciaTests(unittest.TestCase):
         salida, errores = StringIO(), StringIO()
         with (
             patch("scripts.main.cargar_configuracion", return_value=configuracion()),
-            patch("scripts.main.ejecutar_actor_infojobs", return_value=respuesta),
-            patch("scripts.main.normalizar_ofertas_infojobs", side_effect=InfoJobsDataError("Registro inválido")),
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta),
+            patch("scripts.fuentes.adaptador_infojobs.normalizar_ofertas_infojobs", side_effect=InfoJobsDataError("Registro inválido")),
             patch("scripts.main.persistir_ofertas") as persistir,
             redirect_stdout(salida), redirect_stderr(errores),
         ):

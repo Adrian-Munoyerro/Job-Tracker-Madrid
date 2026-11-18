@@ -34,7 +34,10 @@ El proyecto nace de una necesidad real: optimizar mi propia búsqueda de empleo 
 
 ## Arquitectura
 
-El proyecto separa la importación de datos, el filtrado, la deduplicación y la actualización de Excel para facilitar su mantenimiento y ampliación.
+El proyecto registra adaptadores independientes por fuente. `scripts/fuentes/orquestador.py`
+ejecuta solo las fuentes seleccionadas y recoge ofertas normalizadas y resultados individuales.
+La persistencia, deduplicación, filtrado y exportación Excel siguen siendo responsabilidades
+compartidas del pipeline; los adaptadores no implementan esa lógica.
 
 ## Instalación
 
@@ -53,6 +56,26 @@ deben proporcionarse juntos.
   --excel-original "C:\ruta\libro_original.xlsx" `
   --excel-salida "salida\Seguimiento.xlsx"
 ```
+
+Las fuentes implementadas son `json` e `infojobs`. Se pueden seleccionar varias con
+`--fuentes`; si se omite, se conserva JSON como valor predeterminado. `--ofertas` solo se
+permite si se selecciona JSON:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.main --fuentes json
+.\.venv\Scripts\python.exe -m scripts.main --fuentes json,infojobs --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs --confirm-run
+```
+
+InfoJobs utiliza un Actor de Apify que puede generar cargos. Solo se ejecuta al seleccionarlo
+y proporcionar `--confirm-run`; registrar una fuente no la ejecuta. `--source json` y
+`--source apify-infojobs` continúan disponibles temporalmente para compatibilidad, pero no se
+pueden combinar con `--fuentes`.
+
+Las fuentes se ejecutan secuencialmente. Si una falla, el programa procesa y persiste las
+ofertas válidas de las demás, muestra el error identificado por fuente y termina con código 1.
+Si todas fallan, no inicia persistencia, filtrado ni exportación. Los resultados por fuente
+incluyen estado, cantidad de ofertas y duración.
 
 También se pueden combinar con una entrada JSON y una configuración concretas:
 
