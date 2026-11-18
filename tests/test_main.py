@@ -16,6 +16,7 @@ from scripts.fuentes.apify import ApifyRunError
 from scripts.fuentes.infojobs import InfoJobsDataError, normalizar_ofertas_infojobs
 from scripts.exportar_excel import ExportacionExcelError
 from scripts.persistir_ofertas import PersistenciaError
+from scripts.servicios.busqueda import ResultadoBusqueda
 
 
 def oferta(
@@ -120,9 +121,9 @@ class MainPersistenciaTests(unittest.TestCase):
     def ejecutar_apify_mock(self, respuesta: dict[str, object], *extras: str):
         salida, errores = StringIO(), StringIO()
         with (
-            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.servicios.busqueda.cargar_configuracion", return_value=configuracion()),
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta) as ejecutar,
-            patch("scripts.main.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
+            patch("scripts.servicios.busqueda.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
             redirect_stdout(salida), redirect_stderr(errores),
         ):
             codigo = main(
@@ -143,7 +144,7 @@ class MainPersistenciaTests(unittest.TestCase):
         self.escribir_json(self.ruta_configuracion, configuracion())
         with (
             patch("scripts.persistir_ofertas._RAIZ_PROYECTO", self.directorio),
-            patch("scripts.main.exportar_ofertas_excel") as exportador,
+            patch("scripts.servicios.busqueda.exportar_ofertas_excel") as exportador,
             redirect_stdout(StringIO()),
             redirect_stderr(StringIO()),
         ):
@@ -164,7 +165,7 @@ class MainPersistenciaTests(unittest.TestCase):
                 with (
                     patch("scripts.fuentes.entrada_json.cargar_ofertas") as cargar,
                     patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar,
-                    patch("scripts.main.persistir_ofertas") as persistir,
+                    patch("scripts.servicios.busqueda.persistir_ofertas") as persistir,
                     redirect_stderr(errores),
                 ):
                     codigo = main([argumento, str(ruta)])
@@ -214,12 +215,12 @@ class MainPersistenciaTests(unittest.TestCase):
 
         with (
             patch("scripts.persistir_ofertas._RAIZ_PROYECTO", self.directorio),
-            patch("scripts.main.persistir_ofertas", return_value=estado),
+            patch("scripts.servicios.busqueda.persistir_ofertas", return_value=estado),
             patch(
-                "scripts.main.filtrar_ofertas",
+                "scripts.servicios.busqueda.filtrar_ofertas",
                 side_effect=(resultado_consola, resultado_excel),
             ) as filtrar,
-            patch("scripts.main.exportar_ofertas_excel", return_value={
+            patch("scripts.servicios.busqueda.exportar_ofertas_excel", return_value={
                 "ruta_salida": salida_excel,
                 "nuevas": 1,
                 "actualizadas": 1,
@@ -259,8 +260,8 @@ class MainPersistenciaTests(unittest.TestCase):
         self.escribir_json(self.ruta_configuracion, configuracion())
         salida, errores = StringIO(), StringIO()
         with (
-            patch("scripts.main.persistir_ofertas", return_value=estado) as persistir,
-            patch("scripts.main.exportar_ofertas_excel", side_effect=ExportacionExcelError("fallo de prueba")),
+            patch("scripts.servicios.busqueda.persistir_ofertas", return_value=estado) as persistir,
+            patch("scripts.servicios.busqueda.exportar_ofertas_excel", side_effect=ExportacionExcelError("fallo de prueba")),
             redirect_stdout(salida),
             redirect_stderr(errores),
         ):
@@ -414,7 +415,7 @@ class MainPersistenciaTests(unittest.TestCase):
         oferta_muestra = oferta()
         with (
             patch("scripts.fuentes.entrada_json.cargar_ofertas", return_value=[oferta_muestra]) as importar,
-            patch("scripts.main.cargar_configuracion", return_value=configuracion()) as config,
+            patch("scripts.servicios.busqueda.cargar_configuracion", return_value=configuracion()) as config,
             patch("scripts.persistir_ofertas._RAIZ_PROYECTO", self.directorio),
         ):
             salida, errores = StringIO(), StringIO()
@@ -451,8 +452,8 @@ class MainPersistenciaTests(unittest.TestCase):
         salida, errores = StringIO(), StringIO()
         with (
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar,
-            patch("scripts.main.cargar_configuracion") as cargar_config,
-            patch("scripts.main.persistir_ofertas") as persistir,
+            patch("scripts.servicios.busqueda.cargar_configuracion") as cargar_config,
+            patch("scripts.servicios.busqueda.persistir_ofertas") as persistir,
             redirect_stdout(salida), redirect_stderr(errores),
         ):
             codigo = main(["--source", "apify-infojobs"])
@@ -475,7 +476,7 @@ class MainPersistenciaTests(unittest.TestCase):
         self.escribir_json(self.ruta_configuracion, configuracion())
         salida, errores = StringIO(), StringIO()
         with (
-            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.servicios.busqueda.cargar_configuracion", return_value=configuracion()),
             patch("scripts.fuentes.entrada_json.cargar_ofertas", return_value=[json_offer]),
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta),
             patch(
@@ -483,7 +484,7 @@ class MainPersistenciaTests(unittest.TestCase):
                 return_value=[infojobs_offer],
             ),
             patch(
-                "scripts.main.persistir_ofertas",
+                "scripts.servicios.busqueda.persistir_ofertas",
                 side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas),
             ) as persistir,
             redirect_stdout(salida), redirect_stderr(errores),
@@ -508,13 +509,13 @@ class MainPersistenciaTests(unittest.TestCase):
         self.escribir_json(self.ruta_configuracion, configuracion())
         salida, errores = StringIO(), StringIO()
         with (
-            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.servicios.busqueda.cargar_configuracion", return_value=configuracion()),
             patch("scripts.fuentes.entrada_json.cargar_ofertas", return_value=[json_offer]),
             patch(
                 "scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs",
                 side_effect=ApifyRunError("HTTP 403"),
             ),
-            patch("scripts.main.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
+            patch("scripts.servicios.busqueda.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
             redirect_stdout(salida), redirect_stderr(errores),
         ):
             codigo = main(
@@ -532,14 +533,14 @@ class MainPersistenciaTests(unittest.TestCase):
     def test_si_todas_fallan_no_persiste_ni_filtra_ni_exporta(self) -> None:
         salida, errores = StringIO(), StringIO()
         with (
-            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.servicios.busqueda.cargar_configuracion", return_value=configuracion()),
             patch(
                 "scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs",
                 side_effect=ApifyRunError("HTTP 404"),
             ),
-            patch("scripts.main.persistir_ofertas") as persistir,
-            patch("scripts.main.filtrar_ofertas") as filtrar,
-            patch("scripts.main.exportar_ofertas_excel") as exportar,
+            patch("scripts.servicios.busqueda.persistir_ofertas") as persistir,
+            patch("scripts.servicios.busqueda.filtrar_ofertas") as filtrar,
+            patch("scripts.servicios.busqueda.exportar_ofertas_excel") as exportar,
             redirect_stdout(salida), redirect_stderr(errores),
         ):
             codigo = main(
@@ -558,7 +559,7 @@ class MainPersistenciaTests(unittest.TestCase):
     def test_confirmacion_de_infojobs_se_valida_antes_de_iniciar_json(self) -> None:
         salida, errores = StringIO(), StringIO()
         with (
-            patch("scripts.main.cargar_configuracion") as cargar_config,
+            patch("scripts.servicios.busqueda.cargar_configuracion") as cargar_config,
             patch("scripts.fuentes.entrada_json.cargar_ofertas") as cargar_json,
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar,
             redirect_stdout(salida), redirect_stderr(errores),
@@ -579,7 +580,7 @@ class MainPersistenciaTests(unittest.TestCase):
             with self.subTest(argumentos=argumentos):
                 salida, errores = StringIO(), StringIO()
                 with (
-                    patch("scripts.main.cargar_configuracion") as cargar_config,
+                    patch("scripts.servicios.busqueda.cargar_configuracion") as cargar_config,
                     patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar,
                     redirect_stdout(salida), redirect_stderr(errores),
                 ):
@@ -597,9 +598,9 @@ class MainPersistenciaTests(unittest.TestCase):
             "records": registros,
         }
         with (
-            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.servicios.busqueda.cargar_configuracion", return_value=configuracion()),
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta) as ejecutar,
-            patch("scripts.main.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
+            patch("scripts.servicios.busqueda.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
             patch("scripts.fuentes.adaptador_infojobs.normalizar_ofertas_infojobs", wraps=normalizar_ofertas_infojobs) as normalizar,
         ):
             salida, errores = StringIO(), StringIO()
@@ -634,9 +635,9 @@ class MainPersistenciaTests(unittest.TestCase):
     def test_apify_fallido_no_se_presenta_como_exitoso_ni_expone_secretos(self) -> None:
         salida, errores = StringIO(), StringIO()
         with (
-            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.servicios.busqueda.cargar_configuracion", return_value=configuracion()),
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", side_effect=ApifyRunError("HTTP 403")),
-            patch("scripts.main.persistir_ofertas") as persistir,
+            patch("scripts.servicios.busqueda.persistir_ofertas") as persistir,
             redirect_stdout(salida), redirect_stderr(errores),
         ):
             codigo = main(["--source", "apify-infojobs", "--confirm-run"])
@@ -673,9 +674,9 @@ class MainPersistenciaTests(unittest.TestCase):
         }
         salida, errores = StringIO(), StringIO()
         with (
-            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.servicios.busqueda.cargar_configuracion", return_value=configuracion()),
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta),
-            patch("scripts.main.persistir_ofertas", side_effect=PersistenciaError("Error de escritura")),
+            patch("scripts.servicios.busqueda.persistir_ofertas", side_effect=PersistenciaError("Error de escritura")),
             redirect_stdout(salida), redirect_stderr(errores),
         ):
             codigo = main(["--source", "apify-infojobs", "--confirm-run"])
@@ -696,10 +697,10 @@ class MainPersistenciaTests(unittest.TestCase):
         }
         salida, errores = StringIO(), StringIO()
         with (
-            patch("scripts.main.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.servicios.busqueda.cargar_configuracion", return_value=configuracion()),
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta),
             patch("scripts.fuentes.adaptador_infojobs.normalizar_ofertas_infojobs", side_effect=InfoJobsDataError("Registro inválido")),
-            patch("scripts.main.persistir_ofertas") as persistir,
+            patch("scripts.servicios.busqueda.persistir_ofertas") as persistir,
             redirect_stdout(salida), redirect_stderr(errores),
         ):
             codigo = main(["--source", "apify-infojobs", "--confirm-run"])
@@ -709,6 +710,27 @@ class MainPersistenciaTests(unittest.TestCase):
         self.assertIn("Estado de ejecución: SUCCEEDED", salida.getvalue())
         self.assertIn("pendiente", salida.getvalue())
         persistir.assert_not_called()
+
+
+    def test_cli_pasa_rutas_personalizadas_al_servicio(self) -> None:
+        with (
+            patch(
+                "scripts.main.ejecutar_busqueda",
+                return_value=ResultadoBusqueda(estado="exito", codigo_salida=0),
+            ) as servicio,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            codigo = main([
+                "--ofertas", "entrada.json",
+                "--configuracion", "preferencias.json",
+                "--almacenamiento", "historial.json",
+            ])
+
+        self.assertEqual(codigo, 0)
+        self.assertEqual(servicio.call_args.kwargs["ruta_ofertas"], Path("entrada.json"))
+        self.assertEqual(servicio.call_args.kwargs["ruta_configuracion"], Path("preferencias.json"))
+        self.assertEqual(servicio.call_args.kwargs["ruta_almacenamiento"], Path("historial.json"))
 
 
 if __name__ == "__main__":

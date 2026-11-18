@@ -1,0 +1,173 @@
+"""Pruebas del caso de uso sin consola ni servicios externos."""
+
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+import json
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+from scripts.fuentes.contratos import ResultadoFuente
+from scripts.fuentes.registro import DefinicionFuente, RegistroFuentes
+from scripts.servicios.busqueda import DependenciasBusqueda, ejecutar_busqueda
+
+
+def configuracion():
+    return {
+        "locations": ["Madrid"], "job_titles": ["Helpdesk"],
+        "technologies": [], "modalities": [], "minimum_score": 3,
+        "max_experience_years": 2, "max_publication_age_days": None,
+    }
+
+
+def oferta(url="https://empleo.example/1", source="portal", source_id="1"):
+    return {
+        "company": "Empresa", "title": "Helpdesk", "location": "Madrid",
+        "url": url, "source": source, "source_id": source_id,
+    }
+
+
+def persistencia(ofertas, ruta):
+    nuevos = [dict(item) for item in ofertas]
+    return {
+        "nuevas_ofertas": nuevos,
+        "ofertas_actualizadas": [],
+        "nuevas_ofertas_con_metadatos": nuevos,
+        "ofertas_actualizadas_con_metadatos": [],
+        "posibles_duplicados": [],
+        "total_almacenado": len(nuevos),
+        "ruta_almacenamiento": ruta or Path("tmp/ofertas.json"),
+    }
+
+
+class Adaptador:
+    def __init__(self, ofertas=None, error=None):
+        self.ofertas = ofertas or []
+        self.error = error
+
+    def ejecutar(self, contexto):
+        if self.error:
+            raise self.error
+        return self.ofertas
+
+
+class ServicioBusquedaTests(unittest.TestCase):
+    def deps(self, fuentes, **overrides):
+        base = {
+            "cargar_configuracion": Mock(return_value=configuracion()),
+            "persistir_ofertas": Mock(side_effect=persistencia),
+            "filtrar_ofertas": Mock(return_value={
+                "relevantes": [], "pendientes_revision": [], "descartadas": [],
+            }),
+            "exportar_ofertas_excel": Mock(return_value={
+                "ruta_salida": "salida.xlsx", "nuevas": 1,
+                "actualizadas": 0, "total_exportadas": 1,
+            }),
+            "registro_fuentes": RegistroFuentes(fuentes),
+        }
+        base.update(overrides)
+        return DependenciasBusqueda(**base)
+
+    def test_fuente_json_se_procesa_y_devuelve_resultado_estructurado(self):
+        oferta_json = oferta(source="JSON", source_id="demo-1")
+        with tempfile.TemporaryDirectory() as temporal:
+            ruta = Path(temporal) / "entrada.json"
+            ruta.write_text(json.dumps([oferta_json]), encoding="utf-8")
+            deps = self.deps([
+                DefinicionFuente("json", "JSON", lambda: Adaptador([oferta_json]))
+            ])
+            ruta_storage = Path(temporal) / "stored.json"
+            salida = StringIO()
+            with redirect_stdout(salida):
+                resultado = ejecutar_busqueda(
+                    fuentes=("json",), ruta_ofertas=ruta,
+                    ruta_almacenamiento=ruta_storage, dependencias=deps,
+                )
+
+        self.assertEqual(salida.getvalue(), "")
+        self.assertEqual(resultado.estado, "exito")
+        self.assertEqual(resultado.ofertas_importadas, [oferta_json])
+        self.assertEqual(resultado.nuevas_ofertas, [oferta_json])
+        self.assertEqual(resultado.ruta_almacenamiento, ruta_storage)
+        deps.persistir_ofertas.assert_called_once()
+
+    def test_varias_fuentes_se_persisten_en_una_sola_llamada(self):
+        una, dos = oferta("https://a.example/1", "a", "1"), oferta("https://b.example/2", "b", "2")
+        deps = self.deps([
+            DefinicionFuente("a", "Fuente A", lambda: Adaptador([una])),
+            DefinicionFuente("b", "Fuente B", lambda: Adaptador([dos])),
+        ])
+        resultado = ejecutar_busqueda(fuentes=("a", "b"), dependencias=deps)
+        self.assertEqual(resultado.estado, "exito")
+        self.assertEqual(resultado.ofertas_importadas, [una, dos])
+        deps.persistir_ofertas.assert_called_once()
+        self.assertEqual(deps.persistir_ofertas.call_args.args[0], [una, dos])
+
+    def test_fuente_facturable_exige_confirmacion_antes_de_cargar_configuracion(self):
+        crear = Mock(side_effect=AssertionError("no debe crear el adaptador"))
+        deps = self.deps([
+            DefinicionFuente("pago", "Fuente de pago", crear, puede_tener_coste=True)
+        ])
+        resultado = ejecutar_busqueda(fuentes=("pago",), dependencias=deps)
+        self.assertEqual(resultado.codigo_salida, 2)
+        self.assertIn("confirmación", resultado.error)
+        deps.cargar_configuracion.assert_not_called()
+        deps.persistir_ofertas.assert_not_called()
+        crear.assert_not_called()
+
+    def test_fallo_parcial_conserva_y_procesa_resultados_validos(self):
+        buena = oferta()
+        deps = self.deps([
+            DefinicionFuente("ok", "Correcta", lambda: Adaptador([buena])),
+            DefinicionFuente("mal", "Fallida", lambda: Adaptador(error=ValueError("falló"))),
+        ])
+        resultado = ejecutar_busqueda(fuentes=("ok", "mal"), dependencias=deps)
+        self.assertEqual(resultado.estado, "parcial")
+        self.assertEqual(resultado.codigo_salida, 1)
+        self.assertEqual(resultado.ofertas_importadas, [buena])
+        self.assertEqual(len(resultado.resultados_fuentes), 2)
+        self.assertEqual(len(resultado.errores_parciales), 1)
+        deps.persistir_ofertas.assert_called_once_with([buena], None)
+
+    def test_fallo_total_no_persiste(self):
+        deps = self.deps([
+            DefinicionFuente("mal", "Fallida", lambda: Adaptador(error=RuntimeError("falló")))
+        ])
+        resultado = ejecutar_busqueda(fuentes=("mal",), dependencias=deps)
+        self.assertEqual(resultado.estado, "error")
+        self.assertIn("Todas las fuentes", resultado.error)
+        deps.persistir_ofertas.assert_not_called()
+
+    def test_filtra_nuevas_y_exporta_nuevas_mas_actualizadas(self):
+        nueva, actualizada = oferta(source_id="nueva"), oferta("https://b.example", source_id="actualizada")
+        actualizado_con_meta = {**actualizada, "first_seen_at": "fecha", "last_seen_at": "fecha"}
+        persist = Mock(return_value={
+            "nuevas_ofertas": [nueva], "ofertas_actualizadas": [actualizada],
+            "nuevas_ofertas_con_metadatos": [nueva],
+            "ofertas_actualizadas_con_metadatos": [actualizado_con_meta],
+            "posibles_duplicados": [[nueva, actualizada]], "total_almacenado": 2,
+            "ruta_almacenamiento": Path("stored.json"),
+        })
+        clasificador = Mock(return_value={
+            "relevantes": [nueva], "pendientes_revision": [], "descartadas": [],
+        })
+        deps = self.deps([
+            DefinicionFuente("json", "JSON", lambda: Adaptador([nueva, actualizada]))
+        ], persistir_ofertas=persist, filtrar_ofertas=clasificador)
+        resultado = ejecutar_busqueda(
+            fuentes=("json",), ruta_excel_original="original.xlsx",
+            ruta_excel_salida="salida.xlsx", dependencias=deps,
+        )
+        self.assertEqual(clasificador.call_count, 2)
+        self.assertEqual(clasificador.call_args_list[0].args[0], [nueva])
+        self.assertEqual(clasificador.call_args_list[1].args[0], [nueva, actualizado_con_meta])
+        self.assertEqual(resultado.clasificacion_nuevas["relevantes"], [nueva])
+        self.assertEqual(resultado.posibles_duplicados, [[nueva, actualizada]])
+        deps.exportar_ofertas_excel.assert_called_once()
+        self.assertEqual(deps.exportar_ofertas_excel.call_args.args[2]["relevantes"], [nueva])
+        self.assertEqual(resultado.exportacion_excel["estado"], "exito")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -14,11 +14,16 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/cargar_configuracion.py`: valida estrictamente listas, umbral de puntuación, experiencia y antigüedad de publicación.
 - `scripts/fuentes/infojobs.py`: normaliza resultados InfoJobs y añade procedencia.
 - `scripts/fuentes/apify.py`: crea cliente, comprueba el Actor y ejecuta búsquedas limitadas con errores sanitizados.
+- `scripts/fuentes/contratos.py`: define el contrato de adaptador, contexto y resultados por fuente.
+- `scripts/fuentes/registro.py`: mantiene IDs únicos para las fuentes implementadas y valida selecciones; admite hasta cinco.
+- `scripts/fuentes/entrada_json.py` y `scripts/fuentes/adaptador_infojobs.py`: adaptadores finos que reutilizan importador, ejecutor y normalizador.
+- `scripts/fuentes/orquestador.py`: ejecuta secuencialmente solo las fuentes seleccionadas, mide duración y aísla fallos.
 - `scripts/ejecutar_infojobs.py`: CLI independiente con confirmación explícita.
 - `scripts/deduplicar_ofertas.py`: identifica duplicados confirmados y posibles sin fusionar estos últimos.
 - `scripts/persistir_ofertas.py`: mantiene historial, fechas y procedencias en JSON con backup y escritura atómica.
 - `scripts/filtrar_ofertas.py`: puntúa preferencias y aplica límites de experiencia y fecha publicada. Presenta `relevantes`, `descartadas` y `pendientes_revision`.
-- `scripts/main.py`: usa JSON por defecto o Apify InfoJobs; persiste las ofertas antes de filtrar las nuevas. La exportación Excel es opcional y recibe nuevas más actualizadas.
+- `scripts/servicios/busqueda.py`: servicio independiente de CLI/UI que acepta fuentes, confirmación y rutas, reutiliza registro, orquestador, configuración, persistencia, filtro y exportador, y devuelve un `ResultadoBusqueda` estructurado. Sus dependencias se pueden sustituir en pruebas. No imprime ni llama a `sys.exit`.
+- `scripts/main.py`: interfaz CLI ligera sobre el servicio. Mantiene JSON por defecto, `--fuentes`, los alias `--source`, `--confirm-run`, `--ofertas`, `--configuracion`, `--almacenamiento` y exportación Excel opcional. Presenta los resultados y conserva los códigos de salida previos.
 - `scripts/exportar_excel.py`: exporta las categorías del filtrador a una hoja separada, conserva anotaciones personales y trabaja sobre una salida distinta del original con verificación, backup y reemplazo atómico.
 
 Para que Excel reciba las fechas de detección autoritativas, `persistir_ofertas()` conserva sus claves de retorno actuales y añade `nuevas_ofertas_con_metadatos` y `ofertas_actualizadas_con_metadatos`, con `first_seen_at` y `last_seen_at`.
@@ -32,14 +37,28 @@ En modo Apify, `main.py` muestra Run ID, estado y que el procesamiento está pen
 JSON, fuente predeterminada:
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.main
-.\.venv\Scripts\python.exe -m scripts.main --ofertas ruta\ofertas.json --configuracion ruta\config.json
+..\.venv\Scripts\python.exe -m scripts.main
+..\.venv\Scripts\python.exe -m scripts.main --ofertas ruta\ofertas.json --configuracion ruta\config.json
 ```
+
+Selección multi-fuente (actualmente están implementadas JSON e InfoJobs):
+
+```powershell
+..\.venv\Scripts\python.exe -m scripts.main --fuentes json
+..\.venv\Scripts\python.exe -m scripts.main --fuentes json,infojobs --confirm-run
+..\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs --confirm-run
+```
+
+`--ofertas` solo se acepta cuando se incluye `json`. Por compatibilidad se mantienen
+`--source json` y `--source apify-infojobs`; no se pueden combinar con `--fuentes`.
+InfoJobs requiere selección y `--confirm-run` antes de iniciar cualquier fuente de la orden.
+La confirmación no se solicita ni se infiere por el hecho de que el adaptador esté registrado.
+Las fuentes se ejecutan secuencialmente y cada resultado informa estado, cantidad y duración.
 
 Excel se activa solo al proporcionar juntas las rutas del libro original y del archivo de salida:
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.main `
+..\.venv\Scripts\python.exe -m scripts.main `
   --excel-original "C:\ruta\libro_original.xlsx" `
   --excel-salida "salida\Seguimiento.xlsx"
 ```
@@ -49,7 +68,7 @@ Los argumentos se pueden combinar con `--source apify-infojobs --confirm-run`. E
 Apify requiere confirmación explícita y la búsqueda está limitada a cinco resultados:
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.main --source apify-infojobs --confirm-run
+..\.venv\Scripts\python.exe -m scripts.main --source apify-infojobs --confirm-run
 ```
 
 Sin `--confirm-run` no se crea el cliente ni se contacta con Apify. Las pruebas usan mocks y no ejecutan Actors.
@@ -67,10 +86,10 @@ Actor interno: `HlGZYxGXm8F3553Ji`. Actor Store: `igolaizola/infojobs-scraper`. 
 Ejecutar desde PowerShell:
 
 ```powershell
-.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+..\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Última suite completa: 162 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Incluye la integración opcional del exportador mediante mocks; no se ejecutó Apify.
+Última suite completa: 193 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
 
 Último commit observado antes de la integración del orquestador: `852dc03 feat: add configurable experience filtering`. Los cambios actuales no se han confirmado. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
 
@@ -79,9 +98,10 @@ Ejecutar desde PowerShell:
 1. Validar una extracción real solo con confirmación explícita y revisar sus resultados.
 2. Probar deduplicación entre ejecuciones y fuentes con almacenamiento temporal.
 3. Si se desea validar con un libro real, hacerlo posteriormente sobre una copia de trabajo indicada por el usuario; esta implementación se verificó solo con libros ficticios y temporales.
-4. Añadir otros portales mediante adaptadores independientes y fuentes autorizadas.
-5. Evaluar automatización e interfaz web futura.
-6. Completar documentación de instalación y preparar publicación segura en GitHub.
+4. Añadir hasta tres fuentes adicionales mediante adaptadores independientes y fuentes autorizadas.
+5. Evaluar configuración individual de búsqueda por fuente sin mezclarla con las preferencias del filtro.
+6. Evaluar automatización e interfaz web futura.
+7. Completar documentación de instalación y preparar publicación segura en GitHub.
 
 ## Instrucciones para nuevas conversaciones
 

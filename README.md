@@ -36,8 +36,11 @@ El proyecto nace de una necesidad real: optimizar mi propia búsqueda de empleo 
 
 El proyecto registra adaptadores independientes por fuente. `scripts/fuentes/orquestador.py`
 ejecuta solo las fuentes seleccionadas y recoge ofertas normalizadas y resultados individuales.
-La persistencia, deduplicación, filtrado y exportación Excel siguen siendo responsabilidades
-compartidas del pipeline; los adaptadores no implementan esa lógica.
+`scripts/servicios/busqueda.py` coordina el caso de uso completo sin depender de una interfaz:
+carga configuración, ejecuta las fuentes solicitadas, persiste una vez, filtra y exporta si se pide.
+Devuelve un `ResultadoBusqueda` estructurado y no imprime ni termina el proceso. `scripts/main.py`
+es la interfaz CLI que interpreta argumentos y presenta ese resultado. Una futura interfaz NiceGUI
+podrá llamar al mismo servicio sin duplicar el pipeline.
 
 ## Instalación
 
@@ -71,6 +74,10 @@ InfoJobs utiliza un Actor de Apify que puede generar cargos. Solo se ejecuta al 
 y proporcionar `--confirm-run`; registrar una fuente no la ejecuta. `--source json` y
 `--source apify-infojobs` continúan disponibles temporalmente para compatibilidad, pero no se
 pueden combinar con `--fuentes`.
+
+`--configuracion` selecciona el archivo de preferencias, `--ofertas` selecciona el JSON de
+entrada cuando JSON está entre las fuentes y `--almacenamiento` permite elegir el archivo de
+historial persistente. Si se omite, se usa la ruta predeterminada del proyecto.
 
 Las fuentes se ejecutan secuencialmente. Si una falla, el programa procesa y persiste las
 ofertas válidas de las demás, muestra el error identificado por fuente y termina con código 1.
