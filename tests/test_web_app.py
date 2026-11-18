@@ -60,6 +60,24 @@ class WebDataTests(unittest.TestCase):
         self.assertEqual(modelo["offers"], [])
         self.assertEqual(modelo["runs"], [])
 
+    def test_dashboard_cuenta_solo_decisiones_interesantes(self):
+        ofertas = [
+            {"source": "portal", "source_id": "1", "url": "https://jobs.test/1"},
+            {"source": "portal", "source_id": "2", "url": "https://jobs.test/2"},
+        ]
+        with (
+            patch.object(web_app, "consultar_ofertas", return_value=ofertas),
+            patch.object(web_app, "leer_decisiones", return_value={"schema_version": 1, "decisions": {
+                "source:portal:1": {"decision": "interesante", "notes": "", "url_key": None},
+                "source:portal:2": {"decision": "descartada", "notes": "", "url_key": None},
+            }}),
+            patch.object(web_app, "cargar_configuracion", return_value={}),
+            patch.object(web_app, "filtrar_ofertas", return_value={"relevantes": [], "pendientes_revision": [], "descartadas": []}),
+        ):
+            modelo = web_app.construir_modelo_dashboard()
+        interesantes = next(metrica for metrica in modelo["metrics"] if metrica["label"] == "Interesantes para ti")
+        self.assertEqual(interesantes["value"], "1")
+
     def test_fuentes_visibles_salen_del_registro_real_y_marcan_coste(self):
         fuentes = web_app.obtener_fuentes_disponibles()
         por_id = {fuente.fuente_id: fuente for fuente in fuentes}

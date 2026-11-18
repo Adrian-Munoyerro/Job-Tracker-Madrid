@@ -12,10 +12,24 @@ from nicegui import run, ui
 
 from scripts.cargar_configuracion import ConfiguracionError, cargar_configuracion
 from scripts.consultar_ofertas import ConsultaOfertasError, consultar_detecciones, consultar_ofertas
+from scripts.decisiones_ofertas import (
+    DecisionesOfertasError,
+    buscar_decision,
+    guardar_decision,
+    leer_decisiones,
+)
 from scripts.filtrar_ofertas import filtrar_ofertas
 from scripts.fuentes.registro import REGISTRO_FUENTES, DefinicionFuente
 from scripts.servicios.busqueda import ResultadoBusqueda, ejecutar_busqueda
 from scripts.web.demo_data import obtener_datos_demo
+from scripts.web.explorador_ofertas import (
+    CLASIFICACIONES,
+    DECISIONES,
+    construir_filas_explorador,
+    filtrar_y_ordenar_ofertas,
+    opciones_filtro,
+    validar_enlace_externo,
+)
 
 
 APP_TITLE = "Job-Tracker-Madrid · Local Job Intelligence"
@@ -92,6 +106,7 @@ def construir_modelo_dashboard(
         return contenido
 
     lista_ofertas = ofertas if ofertas is not None else consultar_ofertas()
+    decisiones_personales = leer_decisiones()
     configuracion = cargar_configuracion() if lista_ofertas else None
     clasificacion = (
         filtrar_ofertas(lista_ofertas, configuracion)
@@ -131,7 +146,7 @@ def construir_modelo_dashboard(
         {"label": "Ofertas detectadas", "value": str(len(lista_ofertas)), "detail": "en almacenamiento", "tone": "blue"},
         {"label": "Ofertas relevantes", "value": str(len(clasificacion["relevantes"])), "detail": "según filtros actuales", "tone": "cyan"},
         {"label": "Pendientes de revisión", "value": str(len(clasificacion["pendientes_revision"])), "detail": "según filtros actuales", "tone": "amber"},
-        {"label": "Fuentes registradas", "value": str(len(fuentes)), "detail": "adaptadores implementados", "tone": "violet"},
+        {"label": "Interesantes para ti", "value": str(sum(buscar_decision(oferta, decisiones_personales)["decision"] == "interesante" for oferta in lista_ofertas)), "detail": "decisión personal", "tone": "violet"},
     ]
     return {
         "is_demo": False,
@@ -284,7 +299,7 @@ def _render_dashboard(*, demo: bool = False) -> None:
     else:
         try:
             modelo = construir_modelo_dashboard()
-        except (ConsultaOfertasError, ConfiguracionError, ValueError):
+        except (ConsultaOfertasError, ConfiguracionError, DecisionesOfertasError, ValueError):
             modelo = {
                 "is_demo": False,
                 "notice": "No se pudo consultar el almacenamiento o aplicar la configuración actual.",
@@ -448,28 +463,186 @@ def _render_fuentes() -> None:
 def _render_ofertas() -> None:
     try:
         ofertas = consultar_ofertas()
-        if ofertas:
-            config = cargar_configuracion()
-            clasificacion = filtrar_ofertas(ofertas, config)
-            filas = []
-            for categoria in ("relevantes", "pendientes_revision", "descartadas"):
-                for fila in clasificacion[categoria]:
-                    oferta = fila["oferta"]
-                    filas.append({
-                        "id": str(oferta.get("source_id") or oferta.get("url") or len(filas)),
-                        "title": oferta.get("title") or "(sin título)",
-                        "company": oferta.get("company") or "(sin empresa)",
-                        "location": oferta.get("location") or "(sin ubicación)",
-                        "modality": oferta.get("modality") or "No indicada",
-                        "source": oferta.get("source") or "No indicada",
-                        "score": fila["puntuacion"],
-                    })
-            _mostrar_tabla(filas)
-            ui.label("Puntuación calculada con la configuración actual.").classes("footer-note")
-        else:
-            _mostrar_tabla([])
-    except (ConsultaOfertasError, ConfiguracionError, ValueError) as error:
+        config = cargar_configuracion() if ofertas else {}
+        decisiones = leer_decisiones()
+        filas = construir_filas_explorador(ofertas, config, decisiones) if ofertas else []
+    except (ConsultaOfertasError, ConfiguracionError, DecisionesOfertasError, ValueError) as error:
         ui.label(f"No se pudieron cargar las ofertas: {error}").classes("notice")
+        return
+
+    fuentes = opciones_filtro(filas, "source")
+    modalidades = opciones_filtro(filas, "modality")
+    with ui.element("section").classes("panel w-full mb-4"):
+        with ui.row().classes("w-full items-end flex-wrap gap-3"):
+            busqueda = ui.input("Buscar puesto, empresa, ubicación o requisitos").props("clearable").classes("grow min-w-[260px]")
+            filtro_fuente = ui.select(
+                options={"": "Todas las fuentes", **{valor: valor for valor in fuentes}},
+                value="", label="Fuente",
+            ).classes("min-w-[180px]")
+            filtro_clasificacion = ui.select(
+                options={"": "Todas las clasificaciones", **CLASIFICACIONES},
+                value="", label="Clasificación automática",
+            ).classes("min-w-[210px]")
+            filtro_modalidad = ui.select(
+                options={"": "Todas las modalidades", **{valor: valor for valor in modalidades}},
+                value="", label="Modalidad",
+            ).classes("min-w-[170px]")
+            filtro_decision = ui.select(
+                options={"": "Todas las decisiones", **DECISIONES},
+                value="", label="Decisión personal",
+            ).classes("min-w-[190px]")
+            orden = ui.select(
+                options={
+                    "puntuacion": "Puntuación",
+                    "fecha_deteccion": "Fecha de detección",
+                    "empresa": "Empresa",
+                },
+                value="puntuacion", label="Ordenar por",
+            ).classes("min-w-[180px]")
+            limpiar = ui.button("Limpiar filtros").props("outline no-caps")
+
+    conteo = ui.label("").classes("section-subtitle mb-2")
+    tabla_contenedor = ui.column().classes("w-full")
+    detalle_contenedor = ui.column().classes("w-full mt-4")
+    filas_por_id = {fila["id"]: fila for fila in filas}
+
+    def render_detalle(fila: dict[str, Any]) -> None:
+        detalle_contenedor.clear()
+        with detalle_contenedor:
+            with ui.element("section").classes("panel w-full"):
+                with ui.row().classes("w-full items-start justify-between flex-wrap gap-3"):
+                    with ui.column().classes("gap-1"):
+                        ui.label(fila["title"]).classes("section-title text-lg")
+                        ui.label(f"{fila['company']} · {fila['location']}").classes("section-subtitle")
+                    if fila.get("safe_url"):
+                        ui.link("Abrir oferta original ↗", fila["safe_url"], new_tab=True).props(
+                            "rel=noopener noreferrer"
+                        ).classes("text-blue-3")
+                    else:
+                        ui.label("Enlace original no válido o no disponible").classes("section-subtitle")
+                ui.separator().classes("my-3")
+                with ui.row().classes("w-full flex-wrap gap-x-8 gap-y-3"):
+                    for etiqueta, valor in (
+                        ("Fuente", fila["source"]),
+                        ("Modalidad", fila["modality"]),
+                        ("Salario", fila["salary"]),
+                        ("Experiencia", fila["experience"]),
+                        ("Puntuación", str(fila["score"])),
+                        ("Clasificación automática", fila["classification"]),
+                        ("Primera detección", str(fila.get("first_seen_at") or "No indicada")),
+                        ("Última detección", str(fila.get("last_seen_at") or "No indicada")),
+                    ):
+                        with ui.column().classes("gap-0"):
+                            ui.label(etiqueta).classes("source-kind")
+                            ui.label(valor).classes("text-sm")
+                ui.label("Requisitos").classes("section-title mt-4")
+                ui.label(fila.get("requirements") or "La fuente no proporcionó requisitos.").classes("text-sm whitespace-pre-wrap")
+                ui.separator().classes("my-3")
+                ui.label("Decisión personal · independiente de la clasificación automática").classes("section-title")
+                with ui.row().classes("w-full items-end flex-wrap gap-3 mt-2"):
+                    decision_input = ui.select(
+                        options=DECISIONES,
+                        value=fila["personal_decision"],
+                        label="Decisión",
+                    ).classes("min-w-[220px]")
+                    notes_input = ui.textarea("Notas personales", value=fila["notes"]).props(
+                        "autogrow"
+                    ).classes("grow min-w-[260px]")
+                    guardar = ui.button("Guardar decisión", color="blue-5").props("no-caps")
+
+                def guardar_cambios() -> None:
+                    try:
+                        valor_guardado = guardar_decision(
+                            fila["offer"], decision_input.value, notes_input.value
+                        )
+                    except DecisionesOfertasError as error:
+                        ui.notify(str(error), type="negative")
+                        return
+                    fila["personal_decision"] = valor_guardado["decision"]
+                    fila["personal_decision_label"] = DECISIONES[valor_guardado["decision"]]
+                    fila["notes"] = valor_guardado["notes"]
+                    ui.notify("Decisión personal guardada.", type="positive")
+                    aplicar_filtros()
+                    render_detalle(fila)
+
+                guardar.on_click(guardar_cambios)
+
+    def seleccionar_fila(evento: Any) -> None:
+        if evento.selection:
+            seleccionada = filas_por_id.get(evento.selection[0].get("id"))
+            if seleccionada:
+                render_detalle(seleccionada)
+
+    def aplicar_filtros() -> None:
+        resultado = filtrar_y_ordenar_ofertas(
+            filas,
+            texto=busqueda.value or "",
+            fuente=filtro_fuente.value or "",
+            clasificacion=filtro_clasificacion.value or "",
+            modalidad=filtro_modalidad.value or "",
+            decision=filtro_decision.value or "",
+            orden=orden.value or "puntuacion",
+        )
+        conteo.set_text(f"{len(resultado)} ofertas · clasificación automática y decisión personal separadas")
+        tabla_contenedor.clear()
+        detalle_contenedor.clear()
+        if not resultado:
+            with tabla_contenedor:
+                ui.label("No hay ofertas que coincidan con los filtros. Prueba a limpiarlos o cambiarlos.").classes("empty-state w-full")
+            return
+        proyeccion = [
+            {campo: fila[campo] for campo in (
+                "id", "title", "company", "location", "modality", "source", "salary",
+                "experience", "score", "classification", "personal_decision_label", "safe_url",
+            )}
+            for fila in resultado
+        ]
+        filas_por_id.clear()
+        filas_por_id.update({fila["id"]: fila for fila in resultado})
+        with tabla_contenedor:
+            with ui.element("div").classes("table-wrap w-full"):
+                tabla = ui.table(
+                    columns=[
+                        {"name": "title", "label": "Puesto", "field": "title", "sortable": True},
+                        {"name": "company", "label": "Empresa", "field": "company", "sortable": True},
+                        {"name": "location", "label": "Ubicación", "field": "location"},
+                        {"name": "modality", "label": "Modalidad", "field": "modality"},
+                        {"name": "source", "label": "Fuente", "field": "source"},
+                        {"name": "salary", "label": "Salario", "field": "salary"},
+                        {"name": "experience", "label": "Experiencia", "field": "experience"},
+                        {"name": "score", "label": "Puntuación", "field": "score", "sortable": True},
+                        {"name": "classification", "label": "Clasificación", "field": "classification"},
+                        {"name": "personal_decision_label", "label": "Decisión personal", "field": "personal_decision_label"},
+                        {"name": "action", "label": "Acciones", "field": "safe_url"},
+                    ],
+                    rows=proyeccion,
+                    row_key="id",
+                    selection="single",
+                    on_select=seleccionar_fila,
+                    pagination=10,
+                ).props("dense wrap-cells")
+                tabla.add_slot("body-cell-action", """
+                    <q-td :props="props">
+                      <q-btn flat dense color="cyan-4" label="Ver" @click.stop="$parent.$emit('selection', {added:true, rows:[props.row], keys:[props.row.id]})" />
+                      <q-btn v-if="props.value" flat dense color="blue-4" label="Abrir" :href="props.value" target="_blank" rel="noopener noreferrer" @click.stop />
+                      <span v-else class="text-grey-6">—</span>
+                    </q-td>
+                """)
+
+    for control in (busqueda, filtro_fuente, filtro_clasificacion, filtro_modalidad, filtro_decision, orden):
+        control.on_value_change(lambda _: aplicar_filtros())
+
+    def limpiar_filtros() -> None:
+        busqueda.value = ""
+        filtro_fuente.value = ""
+        filtro_clasificacion.value = ""
+        filtro_modalidad.value = ""
+        filtro_decision.value = ""
+        orden.value = "puntuacion"
+        aplicar_filtros()
+
+    limpiar.on_click(limpiar_filtros)
+    aplicar_filtros()
 
 
 def _render_historial() -> None:

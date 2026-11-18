@@ -15,7 +15,7 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/fuentes/infojobs.py`: normaliza resultados InfoJobs y añade procedencia.
 - `scripts/fuentes/apify.py`: crea cliente, comprueba el Actor y ejecuta búsquedas limitadas con errores sanitizados.
 - `scripts/fuentes/contratos.py`: define el contrato de adaptador, contexto y resultados por fuente.
-- `scripts/fuentes/registro.py`: mantiene IDs únicos para las fuentes implementadas y valida selecciones; admite hasta cinco.
+- `scripts/fuentes/registro.py`: cada fuente registrada incluye una descripción además de sus políticas de confirmación/coste.
 - `scripts/fuentes/entrada_json.py` y `scripts/fuentes/adaptador_infojobs.py`: adaptadores finos que reutilizan importador, ejecutor y normalizador.
 - `scripts/fuentes/orquestador.py`: ejecuta secuencialmente solo las fuentes seleccionadas, mide duración y aísla fallos.
 - `scripts/ejecutar_infojobs.py`: CLI independiente con confirmación explícita.
@@ -25,8 +25,9 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/servicios/busqueda.py`: servicio independiente de CLI/UI que acepta fuentes, confirmación y rutas, reutiliza registro, orquestador, configuración, persistencia, filtro y exportador, y devuelve un `ResultadoBusqueda` estructurado. Sus dependencias se pueden sustituir en pruebas. No imprime ni llama a `sys.exit`.
 - `scripts/main.py`: interfaz CLI ligera sobre el servicio. Mantiene JSON por defecto, `--fuentes`, los alias `--source`, `--confirm-run`, `--ofertas`, `--configuracion`, `--almacenamiento` y exportación Excel opcional. Presenta los resultados y conserva los códigos de salida previos.
 - `scripts/consultar_ofertas.py`: consultas de solo lectura del almacenamiento persistente; devuelve ofertas con `first_seen_at`, `last_seen_at` y procedencias, y detecciones ordenadas por fecha. No escribe ni cambia el esquema.
-- `scripts/fuentes/registro.py`: cada fuente registrada incluye una descripci?n adem?s de sus pol?ticas de confirmaci?n/coste.
-- `app.py` y `scripts/web/`: interfaz NiceGUI 4.0.0 conectada al dashboard persistente y a `ejecutar_busqueda()`. Fuentes se seleccionan individualmente; InfoJobs requiere confirmaci?n expl?cita de servicio externo y posibles costes. La b?squeda usa `run.io_bound`, deshabilita el bot?n y bloquea ejecuciones concurrentes. Dashboard y Ofertas clasifican los registros guardados con los filtros actuales. La vista demo solo se abre expresamente en `/demo`. Escucha en `127.0.0.1:8080`, sin recarga autom?tica.
+- `scripts/decisiones_ofertas.py`: almacena decisiones y notas personales en un JSON independiente, con escritura atómica e identidad por fuente/ID o URL normalizada.
+- `scripts/web/explorador_ofertas.py`: prepara filas reales, combina búsquedas y filtros, ordena resultados y valida enlaces externos.
+- `app.py` y `scripts/web/`: interfaz NiceGUI 4.0.0 conectada al servicio de búsqueda y al almacenamiento. Fuentes se seleccionan individualmente; InfoJobs requiere confirmación explícita de uso externo y posibles costes. Dashboard y Ofertas usan datos persistidos; las notas/decisiones están separadas del historial automático. Vista demo solo en `/demo`. Escucha en `127.0.0.1:8080`, sin recarga automática.
 - `scripts/exportar_excel.py`: exporta las categorías del filtrador a una hoja separada, conserva anotaciones personales y trabaja sobre una salida distinta del original con verificación, backup y reemplazo atómico.
 
 Para que Excel reciba las fechas de detección autoritativas, `persistir_ofertas()` conserva sus claves de retorno actuales y añade `nuevas_ofertas_con_metadatos` y `ofertas_actualizadas_con_metadatos`, con `first_seen_at` y `last_seen_at`.
@@ -44,13 +45,13 @@ JSON, fuente predeterminada:
 ..\.venv\Scripts\python.exe -m scripts.main --ofertas ruta\ofertas.json --configuracion ruta\config.json
 ```
 
-Maqueta web local (solo datos de demostración):
+Interfaz web local (datos persistidos; demo explícita en `/demo`):
 
 ```powershell
 .\.venv\Scripts\python.exe app.py
 ```
 
-NiceGUI se configura para `http://127.0.0.1:8080`, con `reload=False`. La p?gina Fuentes solo muestra adaptadores registrados y toda b?squeda pasa por `ejecutar_busqueda()`. Las ejecuciones y resultados individuales se mantienen en memoria durante la sesi?n; el almacenamiento actual conserva detecciones por oferta, pero no ejecuciones vac?as/fallidas ni un historial completo tras reiniciar.
+NiceGUI se configura para `http://127.0.0.1:8080`, con `reload=False`. La página Fuentes usa el registro real; el Explorador combina filtros acumulativos y guarda decisiones/notas en `data/decisiones_personales.json`. Las ejecuciones de la sesión permanecen en memoria y el almacenamiento de ofertas conserva detecciones por oferta.
 
 Selección multi-fuente (actualmente están implementadas JSON e InfoJobs):
 
@@ -100,7 +101,7 @@ Ejecutar desde PowerShell:
 ..\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Última suite completa: 200 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
+Última suite completa: 225 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
 
 Último commit observado antes de la integración del orquestador: `852dc03 feat: add configurable experience filtering`. Los cambios actuales no se han confirmado. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
 
@@ -111,7 +112,7 @@ Ejecutar desde PowerShell:
 3. Si se desea validar con un libro real, hacerlo posteriormente sobre una copia de trabajo indicada por el usuario; esta implementación se verificó solo con libros ficticios y temporales.
 4. Añadir hasta tres fuentes adicionales mediante adaptadores independientes y fuentes autorizadas.
 5. Evaluar configuración individual de búsqueda por fuente sin mezclarla con las preferencias del filtro.
-6. Evaluar automatización e interfaz web futura.
+6. Probar visualmente el Explorador con ofertas persistidas de prueba y decidir si se requiere un historial de ejecuciones durable.
 7. Completar documentación de instalación y preparar publicación segura en GitHub.
 
 ## Instrucciones para nuevas conversaciones

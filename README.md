@@ -135,6 +135,19 @@ las ejecuciones de la sesión actual de las detecciones conservadas en el archiv
 actual no registra ejecuciones completas entre reinicios ni ejecuciones sin ofertas; por eso no se
 presentan las detecciones como ejecuciones históricas. `requirements.txt` fija NiceGUI 4.0.0.
 
+### Explorador de ofertas
+
+La página **Ofertas** lee exclusivamente las ofertas persistidas y calcula su clasificación automática
+con la configuración vigente. Permite buscar por puesto, empresa, ubicación y requisitos, combinar
+filtros por fuente, clasificación, modalidad y decisión personal, y ordenar por puntuación, fecha de
+detección o empresa. Al seleccionar una fila se abre su ficha, con requisitos y enlace original
+validado para abrir en otra pestaña.
+
+Las decisiones (Sin revisar, Interesante, En seguimiento y Descartada) y las notas se guardan aparte
+en `data/decisiones_personales.json`, no dentro del historial de detecciones. La identidad usa
+`source` + `source_id`, con URL HTTP(S) normalizada como alternativa. El guardado es atómico; las
+actualizaciones de ofertas no reemplazan el archivo de decisiones ni modifican sus anotaciones.
+
 ## Privacidad y seguridad
 
 - Las credenciales se almacenarán localmente mediante variables de entorno.
