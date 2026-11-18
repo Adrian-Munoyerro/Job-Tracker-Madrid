@@ -11,10 +11,7 @@ _RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
 _RUTA_PERSONAL = _RAIZ_PROYECTO / "config" / "tecnoempleo.json"
 _RUTA_EJEMPLO = _RAIZ_PROYECTO / "config" / "tecnoempleo.example.json"
 MAX_RESULTADOS_TECNOEMPLEO = 10
-_CAMPOS_PERMITIDOS = {
-    "query", "province", "professionalSkill", "maxResults",
-    "includeDetails", "descriptionMaxLength",
-}
+_CAMPOS_PERMITIDOS = {"professionalSkill", "includeDetails", "descriptionMaxLength"}
 
 
 class ConfiguracionTecnoempleoError(ValueError):
@@ -27,6 +24,7 @@ def _validar_configuracion(datos: object) -> dict[str, Any]:
             "La configuración de Tecnoempleo debe tener un objeto JSON como raíz."
         )
     datos = dict(datos)
+    datos.setdefault("includeDetails", True)
     datos.setdefault("descriptionMaxLength", 3000)
 
     desconocidos = set(datos) - _CAMPOS_PERMITIDOS
@@ -35,27 +33,10 @@ def _validar_configuracion(datos: object) -> dict[str, Any]:
             f"La configuración contiene campos no admitidos: {', '.join(sorted(desconocidos))}."
         )
 
-    for campo in ("query", "province"):
-        valor = datos.get(campo)
-        if not isinstance(valor, str) or not valor.strip():
-            raise ConfiguracionTecnoempleoError(
-                f"El campo '{campo}' debe ser texto no vacío."
-            )
-
     skill = datos.get("professionalSkill")
     if skill is not None and (not isinstance(skill, str) or not skill.strip()):
         raise ConfiguracionTecnoempleoError(
             "El campo 'professionalSkill' debe ser texto no vacío cuando se indique."
-        )
-
-    max_results = datos.get("maxResults")
-    if (
-        isinstance(max_results, bool)
-        or not isinstance(max_results, int)
-        or not 1 <= max_results <= MAX_RESULTADOS_TECNOEMPLEO
-    ):
-        raise ConfiguracionTecnoempleoError(
-            f"'maxResults' debe ser un entero entre 1 y {MAX_RESULTADOS_TECNOEMPLEO}."
         )
 
     include_details = datos.get("includeDetails")

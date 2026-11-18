@@ -28,7 +28,7 @@ class RegistroFuentesTests(unittest.TestCase):
         )
 
     def test_registro_inicial_contiene_solo_fuentes_implementadas(self) -> None:
-        self.assertEqual(REGISTRO_FUENTES.ids, ("json", "infojobs", "tecnoempleo"))
+        self.assertEqual(REGISTRO_FUENTES.ids, ("json", "infojobs", "tecnoempleo", "linkedin"))
         infojobs = REGISTRO_FUENTES.obtener("infojobs")
         self.assertTrue(infojobs.requiere_confirmacion)
         self.assertTrue(infojobs.puede_tener_coste)
@@ -36,6 +36,10 @@ class RegistroFuentesTests(unittest.TestCase):
         self.assertTrue(tecnoempleo.es_externa)
         self.assertTrue(tecnoempleo.requiere_confirmacion)
         self.assertTrue(tecnoempleo.puede_tener_coste)
+        linkedin = REGISTRO_FUENTES.obtener("linkedin")
+        self.assertTrue(linkedin.es_externa)
+        self.assertTrue(linkedin.requiere_confirmacion)
+        self.assertTrue(linkedin.puede_tener_coste)
         self.assertFalse(REGISTRO_FUENTES.obtener("json").es_externa)
 
     def test_limite_de_cinco_fuentes(self) -> None:
@@ -132,7 +136,9 @@ class AdaptadorInfoJobsTests(unittest.TestCase):
             recibidas = AdaptadorInfoJobs().ejecutar(contexto)
 
         ejecutar.assert_called_once()
-        self.assertEqual(ejecutar.call_args.kwargs["max_items"], 5)
+        self.assertEqual(ejecutar.call_args.kwargs["max_items"], 10)
+        self.assertEqual(ejecutar.call_args.args[0]["maxItems"], 10)
+        self.assertEqual(ejecutar.call_args.args[0]["province"], "madrid")
         normalizar.assert_called_once()
         self.assertEqual(normalizar.call_args.args[0], ejecucion["records"])
         self.assertEqual(normalizar.call_args.args[1]["run_id"], "run-mock")
@@ -182,7 +188,22 @@ class AdaptadorTecnoempleoTests(unittest.TestCase):
         ):
             ofertas = AdaptadorTecnoempleo().ejecutar(contexto)
 
-        ejecutar.assert_called_once_with(config, max_items=10)
+        ejecutar.assert_called_once_with(
+            {
+                "professionalSkill": "Soporte Técnico",
+                "includeDetails": True,
+                "descriptionMaxLength": 3000,
+                "startUrls": [
+                    "https://www.tecnoempleo.com/busqueda-empleo.php?te=soporte+N1&prov=Madrid",
+                    "https://www.tecnoempleo.com/busqueda-empleo.php?te=helpdesk&prov=Madrid",
+                    "https://www.tecnoempleo.com/busqueda-empleo.php?te=CAU&prov=Madrid",
+                    "https://www.tecnoempleo.com/busqueda-empleo.php?te=Active+Directory&prov=Madrid",
+                    "https://www.tecnoempleo.com/busqueda-empleo.php?te=administrador+de+sistemas&prov=Madrid",
+                ],
+                "maxResults": 10,
+            },
+            max_items=10,
+        )
         ejecutar_infojobs.assert_not_called()
         self.assertEqual(ofertas[0]["source"], "tecnoempleo")
         self.assertEqual(ofertas[0]["source_run_id"], "run-tecno-mock")
@@ -195,8 +216,8 @@ class AdaptadorTecnoempleoTests(unittest.TestCase):
 
         with (
             patch("scripts.fuentes.adaptador_tecnoempleo.cargar_configuracion_tecnoempleo", return_value={
-                "query": "soporte IT", "province": "Madrid", "professionalSkill": "Soporte Técnico",
-                "maxResults": 10, "includeDetails": True, "descriptionMaxLength": 3000,
+                "professionalSkill": "Soporte Técnico", "includeDetails": True,
+                "descriptionMaxLength": 3000,
             }),
             patch("scripts.fuentes.adaptador_tecnoempleo.ejecutar_actor_tecnoempleo", side_effect=ApifyRunError("Permisos insuficientes (HTTP 403).")),
         ):
@@ -210,8 +231,8 @@ class AdaptadorTecnoempleoTests(unittest.TestCase):
         }
         with (
             patch("scripts.fuentes.adaptador_tecnoempleo.cargar_configuracion_tecnoempleo", return_value={
-                "query": "soporte IT", "province": "Madrid", "professionalSkill": "Soporte Técnico",
-                "maxResults": 10, "includeDetails": True, "descriptionMaxLength": 3000,
+                "professionalSkill": "Soporte Técnico", "includeDetails": True,
+                "descriptionMaxLength": 3000,
             }),
             patch("scripts.fuentes.adaptador_tecnoempleo.ejecutar_actor_tecnoempleo", return_value=ejecucion),
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar_infojobs,
@@ -228,6 +249,81 @@ class AdaptadorTecnoempleoTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "--confirm-run"):
                 orquestar_fuentes(("tecnoempleo",), ContextoFuente())
         ejecutar.assert_not_called()
+
+
+class AdaptadorLinkedInTests(unittest.TestCase):
+    def test_requiere_confirmacion_antes_de_cargar_o_ejecutar(self) -> None:
+        from scripts.fuentes.adaptador_linkedin import AdaptadorLinkedIn
+
+        with (
+            patch("scripts.fuentes.adaptador_linkedin.cargar_perfil_busqueda") as perfil,
+            patch("scripts.fuentes.adaptador_linkedin.ejecutar_actor_linkedin") as ejecutar,
+        ):
+            with self.assertRaisesRegex(ErrorAdaptadorFuente, "--confirm-run"):
+                AdaptadorLinkedIn().ejecutar(ContextoFuente())
+        perfil.assert_not_called()
+        ejecutar.assert_not_called()
+
+    def test_traduce_perfil_y_ejecuta_solo_linkedin(self) -> None:
+        from scripts.fuentes.adaptador_linkedin import AdaptadorLinkedIn
+        from scripts.fuentes.configuracion_linkedin import cargar_configuracion_linkedin
+        from scripts.perfil_busqueda import cargar_perfil_busqueda
+
+        perfil = cargar_perfil_busqueda()
+        opciones = cargar_configuracion_linkedin()
+        ejecucion = {"run_id": "li-run", "status": "SUCCEEDED", "records": []}
+        with (
+            patch("scripts.fuentes.adaptador_linkedin.cargar_perfil_busqueda", return_value=perfil),
+            patch("scripts.fuentes.adaptador_linkedin.cargar_configuracion_linkedin", return_value=opciones),
+            patch("scripts.fuentes.adaptador_linkedin.ejecutar_actor_linkedin", return_value=ejecucion) as ejecutar,
+            patch("scripts.fuentes.adaptador_tecnoempleo.ejecutar_actor_tecnoempleo") as otro_actor,
+        ):
+            recibidas = AdaptadorLinkedIn().ejecutar(ContextoFuente(confirm_run=True))
+        ejecutar.assert_called_once()
+        self.assertEqual(ejecutar.call_args.kwargs["max_items"], 10)
+        self.assertEqual(ejecutar.call_args.args[0]["limit"], 10)
+        self.assertEqual(ejecutar.call_args.args[0]["location"], "Madrid")
+        self.assertEqual(ejecutar.call_args.args[0]["titleInclude"], perfil["keywords"])
+        self.assertEqual(recibidas, [])
+        otro_actor.assert_not_called()
+
+    def test_fallo_apify_se_convierte_en_error_de_fuente_sanitizado(self) -> None:
+        from scripts.fuentes.adaptador_linkedin import AdaptadorLinkedIn
+        from scripts.fuentes.apify import ApifyRunError
+
+        with (
+            patch("scripts.fuentes.adaptador_linkedin.cargar_perfil_busqueda", return_value={
+                "location": "Madrid", "keywords": ["soporte"], "max_results_per_source": 10,
+            }),
+            patch("scripts.fuentes.adaptador_linkedin.cargar_configuracion_linkedin", return_value={
+                "datePosted": "r604800",
+            }),
+            patch("scripts.fuentes.adaptador_linkedin.ejecutar_actor_linkedin", side_effect=ApifyRunError("Permisos insuficientes (HTTP 403).")),
+        ):
+            with self.assertRaisesRegex(ErrorAdaptadorFuente, "Permisos insuficientes"):
+                AdaptadorLinkedIn().ejecutar(ContextoFuente(confirm_run=True))
+
+    def test_orquestador_linkedin_no_ejecuta_los_otros_actores(self) -> None:
+        from scripts.fuentes.adaptador_linkedin import AdaptadorLinkedIn
+
+        with (
+            patch("scripts.fuentes.adaptador_linkedin.cargar_perfil_busqueda", return_value={
+                "location": "Madrid", "keywords": ["soporte"], "max_results_per_source": 10,
+            }),
+            patch("scripts.fuentes.adaptador_linkedin.cargar_configuracion_linkedin", return_value={
+                "datePosted": "r604800",
+            }),
+            patch("scripts.fuentes.adaptador_linkedin.ejecutar_actor_linkedin", return_value={
+                "run_id": "mock-run", "status": "SUCCEEDED", "records": [],
+            }) as linkedin,
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as infojobs,
+            patch("scripts.fuentes.adaptador_tecnoempleo.ejecutar_actor_tecnoempleo") as tecno,
+        ):
+            resultado = orquestar_fuentes(("linkedin",), ContextoFuente(confirm_run=True))
+        self.assertEqual([item.fuente_id for item in resultado.fuentes], ["linkedin"])
+        linkedin.assert_called_once()
+        infojobs.assert_not_called()
+        tecno.assert_not_called()
 
 
 if __name__ == "__main__":

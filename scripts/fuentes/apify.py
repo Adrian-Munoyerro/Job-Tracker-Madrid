@@ -16,6 +16,7 @@ from scripts.fuentes.configuracion_tecnoempleo import MAX_RESULTADOS_TECNOEMPLEO
 ACTOR_ID = "HlGZYxGXm8F3553Ji"
 ACTOR_STORE_ID = "igolaizola/infojobs-scraper"
 TECNOEMPLEO_ACTOR_ID = "blackfalcondata/tecnoempleo-scraper"
+LINKEDIN_ACTOR_ID = "valig/linkedin-jobs-scraper"
 _RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
 
 
@@ -208,3 +209,16 @@ def ejecutar_actor_tecnoempleo(
     if max_results != max_items:
         raise ValueError("maxResults debe coincidir con el límite de ejecución.")
     return _ejecutar_actor(TECNOEMPLEO_ACTOR_ID, run_input, max_items)
+
+
+def ejecutar_actor_linkedin(
+    run_input: dict[str, Any], max_items: int
+) -> dict[str, Any]:
+    """Ejecuta exclusivamente LinkedIn y limita coste/dataset a diez items."""
+    if isinstance(max_items, bool) or not isinstance(max_items, int):
+        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+    if not 1 <= max_items <= 10:
+        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+    if not isinstance(run_input, dict) or run_input.get("limit") != max_items:
+        raise ValueError("limit debe coincidir con el límite de ejecución.")
+    return _ejecutar_actor(LINKEDIN_ACTOR_ID, run_input, max_items)

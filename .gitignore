@@ -7,6 +7,8 @@ __pycache__/
 .env.*
 !.env.example
 config/config.json
+config/busqueda.json
+config/linkedin.json
 config/tecnoempleo.json
 data/
 backups/

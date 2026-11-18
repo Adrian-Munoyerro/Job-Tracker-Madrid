@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlencode
 
 from scripts.fuentes.apify import (
     ApifyConfigurationError,
@@ -19,6 +20,7 @@ from scripts.fuentes.tecnoempleo import (
     TecnoempleoDataError,
     normalizar_ofertas_tecnoempleo,
 )
+from scripts.perfil_busqueda import PerfilBusquedaError, cargar_perfil_busqueda
 
 
 class AdaptadorTecnoempleo:
@@ -31,13 +33,25 @@ class AdaptadorTecnoempleo:
             )
 
         try:
-            run_input = cargar_configuracion_tecnoempleo()
-        except ConfiguracionTecnoempleoError as error:
+            opciones = cargar_configuracion_tecnoempleo()
+            perfil = cargar_perfil_busqueda()
+        except (ConfiguracionTecnoempleoError, PerfilBusquedaError) as error:
             raise ErrorAdaptadorFuente(
                 f"No se pudo cargar la configuración de Tecnoempleo: {error}"
             ) from error
 
-        max_items = run_input["maxResults"]
+        # El esquema documenta startUrls como una lista de tareas de búsqueda
+        # dentro de un mismo run; los resultados se fusionan y deduplican.
+        max_items = perfil["max_results_per_source"]
+        run_input = {
+            **opciones,
+            "startUrls": [
+                "https://www.tecnoempleo.com/busqueda-empleo.php?"
+                + urlencode({"te": termino, "prov": perfil["location"]})
+                for termino in perfil["keywords"]
+            ],
+            "maxResults": max_items,
+        }
         try:
             ejecucion: dict[str, Any] = ejecutar_actor_tecnoempleo(
                 run_input.copy(), max_items=max_items

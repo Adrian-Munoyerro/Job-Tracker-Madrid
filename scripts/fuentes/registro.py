@@ -112,6 +112,11 @@ def _crear_registro_predeterminado() -> RegistroFuentes:
 
         return AdaptadorTecnoempleo()
 
+    def crear_adaptador_linkedin() -> AdaptadorFuente:
+        from scripts.fuentes.adaptador_linkedin import AdaptadorLinkedIn
+
+        return AdaptadorLinkedIn()
+
     return RegistroFuentes(
         (
             DefinicionFuente(
@@ -134,6 +139,15 @@ def _crear_registro_predeterminado() -> RegistroFuentes:
                 nombre="Tecnoempleo mediante Apify",
                 crear_adaptador=crear_adaptador_tecnoempleo,
                 descripcion="Busca ofertas en Tecnoempleo mediante un Actor de Apify; requiere confirmación y puede generar costes.",
+                requiere_confirmacion=True,
+                puede_tener_coste=True,
+                es_externa=True,
+            ),
+            DefinicionFuente(
+                fuente_id="linkedin",
+                nombre="LinkedIn mediante Apify",
+                crear_adaptador=crear_adaptador_linkedin,
+                descripcion="Busca ofertas en LinkedIn mediante un Actor de Apify; requiere confirmación y puede generar costes.",
                 requiere_confirmacion=True,
                 puede_tener_coste=True,
                 es_externa=True,

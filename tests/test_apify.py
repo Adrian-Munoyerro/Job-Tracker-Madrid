@@ -15,6 +15,7 @@ from scripts.fuentes.apify import (
     ACTOR_ID,
     ACTOR_STORE_ID,
     TECNOEMPLEO_ACTOR_ID,
+    LINKEDIN_ACTOR_ID,
     ApifyConfigurationError,
     ApifyConnectionError,
     ApifyRunError,
@@ -22,6 +23,7 @@ from scripts.fuentes.apify import (
     crear_cliente_apify,
     ejecutar_actor_infojobs,
     ejecutar_actor_tecnoempleo,
+    ejecutar_actor_linkedin,
 )
 from scripts.comprobar_apify import main as main_comprobar_apify
 
@@ -364,6 +366,46 @@ class EjecutarActorTecnoempleoTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "diccionario"):
                 ejecutar_actor_tecnoempleo(None, max_items=10)  # type: ignore[arg-type]
         crear.assert_not_called()
+
+
+class EjecutarActorLinkedInTests(unittest.TestCase):
+    def test_ejecuta_solo_linkedin_con_limites_y_recupera_dataset(self) -> None:
+        cliente = Mock()
+        cliente.actor.return_value.call.return_value = {
+            "id": "linkedin-run", "status": "SUCCEEDED", "default_dataset_id": "linkedin-dataset"
+        }
+        cliente.dataset.return_value.iterate_items.return_value = iter([{"id": "job-1"}])
+        entrada = {"location": "Madrid", "titleInclude": ["helpdesk"], "limit": 10}
+        with patch.object(apify, "crear_cliente_apify", return_value=cliente):
+            resultado = ejecutar_actor_linkedin(entrada, max_items=10)
+        cliente.actor.assert_called_once_with(LINKEDIN_ACTOR_ID)
+        cliente.actor.return_value.call.assert_called_once_with(
+            run_input=entrada,
+            max_items=10,
+            run_timeout=timedelta(minutes=4),
+            wait_duration=timedelta(minutes=5),
+        )
+        cliente.dataset.assert_called_once_with("linkedin-dataset")
+        cliente.dataset.return_value.iterate_items.assert_called_once_with(limit=10)
+        self.assertEqual(resultado["records"], [{"id": "job-1"}])
+
+    def test_limite_incorrecto_se_rechaza_sin_cliente(self) -> None:
+        with patch.object(apify, "crear_cliente_apify") as crear:
+            with self.assertRaisesRegex(ValueError, "entre 1 y 10"):
+                ejecutar_actor_linkedin({"limit": 11}, max_items=11)
+            with self.assertRaisesRegex(ValueError, "coincidir"):
+                ejecutar_actor_linkedin({"limit": 4}, max_items=5)
+        crear.assert_not_called()
+
+    def test_estado_fallido_no_lee_dataset(self) -> None:
+        cliente = Mock()
+        cliente.actor.return_value.call.return_value = {
+            "id": "linkedin-run", "status": "FAILED", "default_dataset_id": "dataset"
+        }
+        with patch.object(apify, "crear_cliente_apify", return_value=cliente):
+            with self.assertRaisesRegex(ApifyRunError, "estado FAILED"):
+                ejecutar_actor_linkedin({"limit": 10}, max_items=10)
+        cliente.dataset.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

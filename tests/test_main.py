@@ -614,7 +614,10 @@ class MainPersistenciaTests(unittest.TestCase):
                 )
 
         self.assertEqual(codigo, 0, errores.getvalue())
-        ejecutar.assert_called_once_with(RUN_INPUT, max_items=MAX_ITEMS)
+        entrada_perfil = RUN_INPUT | {
+            "query": "soporte N1", "maxItems": 10, "province": "madrid"
+        }
+        ejecutar.assert_called_once_with(entrada_perfil, max_items=10)
         self.assertEqual(RUN_INPUT["maxItems"], 5)
         normalizar.assert_called_once()
         argumentos_normalizador = normalizar.call_args.args
@@ -665,7 +668,10 @@ class MainPersistenciaTests(unittest.TestCase):
         self.assertIn("Registros recuperados: 0", salida)
         self.assertIn("Ofertas normalizadas: 0", salida)
         self.assertIn("cero resultados", salida)
-        ejecutar.assert_called_once_with(RUN_INPUT, max_items=MAX_ITEMS)
+        entrada_perfil = RUN_INPUT | {
+            "query": "soporte N1", "maxItems": 10, "province": "madrid"
+        }
+        ejecutar.assert_called_once_with(entrada_perfil, max_items=10)
         self.assertEqual(persistir.call_args.args[0], [])
 
     def test_run_id_y_estado_siguen_visibles_si_falla_la_persistencia(self) -> None:
@@ -741,6 +747,41 @@ class MainPersistenciaTests(unittest.TestCase):
         self.assertEqual(codigo, 0)
         self.assertIn("No se pudo registrar esta ejecución", errores)
         self.assertNotIn("detalle interno", errores)
+
+
+class MainLinkedInSelectionTests(unittest.TestCase):
+    def test_cli_puede_seleccionar_linkedin_y_no_lo_confirma_implicitamente(self) -> None:
+        with (
+            patch(
+                "scripts.main.ejecutar_busqueda",
+                return_value=ResultadoBusqueda(
+                    estado="error", codigo_salida=2,
+                    error="LinkedIn requiere confirmación explícita con --confirm-run.",
+                ),
+            ) as servicio,
+            patch("scripts.fuentes.adaptador_linkedin.ejecutar_actor_linkedin") as ejecutar_actor,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            codigo = main(["--fuentes", "linkedin"])
+        self.assertEqual(codigo, 2)
+        self.assertEqual(servicio.call_args.kwargs["fuentes"], ("linkedin",))
+        self.assertFalse(servicio.call_args.kwargs["confirm_run"])
+        ejecutar_actor.assert_not_called()
+
+    def test_cli_reenvia_confirmacion_explicita_para_linkedin(self) -> None:
+        with (
+            patch(
+                "scripts.main.ejecutar_busqueda",
+                return_value=ResultadoBusqueda(estado="exito", codigo_salida=0),
+            ) as servicio,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            codigo = main(["--fuentes", "linkedin", "--confirm-run"])
+        self.assertEqual(codigo, 0)
+        self.assertEqual(servicio.call_args.kwargs["fuentes"], ("linkedin",))
+        self.assertTrue(servicio.call_args.kwargs["confirm_run"])
 
 
 if __name__ == "__main__":

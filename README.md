@@ -60,7 +60,7 @@ deben proporcionarse juntos.
   --excel-salida "salida\Seguimiento.xlsx"
 ```
 
-Las fuentes implementadas son `json`, `infojobs` y `tecnoempleo`. Se pueden seleccionar varias con
+Las fuentes implementadas son `json`, `infojobs`, `tecnoempleo` y `linkedin`. Se pueden seleccionar varias con
 `--fuentes`; si se omite, se conserva JSON como valor predeterminado. `--ofertas` solo se
 permite si se selecciona JSON:
 
@@ -70,22 +70,20 @@ permite si se selecciona JSON:
 .\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs --confirm-run
 .\.venv\Scripts\python.exe -m scripts.main --fuentes json,tecnoempleo --confirm-run
 .\.venv\Scripts\python.exe -m scripts.main --fuentes tecnoempleo --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --fuentes linkedin --confirm-run
 ```
 
-InfoJobs y Tecnoempleo utilizan Actors de Apify que pueden generar cargos. Solo se ejecutan
+InfoJobs, Tecnoempleo y LinkedIn utilizan Actors de Apify que pueden generar cargos. Solo se ejecutan
 cuando se seleccionan y se proporciona `--confirm-run`; registrar una fuente no la ejecuta.
 JSON local no consume una plaza del límite de cinco conectores externos. `--source json` y
 `--source apify-infojobs` continúan disponibles temporalmente para compatibilidad, pero no se
 pueden combinar con `--fuentes`.
 
-Tecnoempleo usa `blackfalcondata/tecnoempleo-scraper`. Su configuración se carga desde
-`config/tecnoempleo.json`, si existe; de lo contrario se usa la plantilla
-`config/tecnoempleo.example.json`. Copia la plantilla al archivo local para cambiar consulta,
-provincia, categoría y opciones sin editar el adaptador. La validación limita esta primera versión
-a un máximo de diez resultados por ejecución. La configuración personal está ignorada por Git.
-En PowerShell se puede crear con `Copy-Item config/tecnoempleo.example.json config/tecnoempleo.json`.
-El token Apify disponible para este proyecto tiene permisos restringidos a InfoJobs, así que
-Tecnoempleo no podrá ejecutarse hasta que se autorice expresamente ese Actor en Apify.
+Tecnoempleo usa `blackfalcondata/tecnoempleo-scraper`. `config/tecnoempleo.example.json` contiene
+solo opciones propias del proveedor; la ubicación, el término de búsqueda y el máximo se toman del
+perfil común. Las opciones locales de Tecnoempleo se guardan en `config/tecnoempleo.json`, ignorado
+por Git. El token Apify disponible puede estar restringido a InfoJobs, así que cada Actor externo
+debe autorizarse expresamente antes de su primera ejecución.
 
 `--configuracion` selecciona el archivo de preferencias, `--ofertas` selecciona el JSON de
 entrada cuando JSON está entre las fuentes y `--almacenamiento` permite elegir el archivo de
@@ -119,6 +117,38 @@ Para usar InfoJobs mediante Apify, la ejecución requiere confirmación explíci
 La persistencia JSON se completa antes de exportar. Si falla la exportación, el programa informa
 del error y conserva los datos ya persistidos. La carpeta `salida/` está excluida de Git.
 
+### Perfil de búsqueda común y LinkedIn
+
+Las fuentes externas comparten `config/busqueda.json`; la plantilla publicable es
+`config/busqueda.example.json`. Si el archivo local no existe, se carga el ejemplo. Puede
+editarse para cambiar ubicación, palabras clave y límite global por fuente (1–10), sin repetir
+listas en las configuraciones de cada Actor. JSON continúa como entrada auxiliar independiente.
+
+LinkedIn se selecciona con ID estable `linkedin` y requiere `--confirm-run`. Su configuración
+específica opcional está en `config/linkedin.example.json` (publicaciones de los últimos siete
+días); `config/linkedin.json` queda excluido de Git. El adaptador pasa las frases del perfil a
+`titleInclude` en una sola ejecución limitada a diez resultados. `workType` se conserva como
+`work_type`, no se interpreta como modalidad remota, y no se recopilan datos del recruiter.
+
+InfoJobs documenta un único campo `query` y no documenta operadores OR, por lo que usa el primer
+término del perfil, ubicación y límite en una sola ejecución. Tecnoempleo documenta `startUrls`:
+cada URL es una tarea de búsqueda dentro del mismo run y el Actor fusiona/deduplica los resultados.
+El adaptador genera una URL documentada por cada frase usando los parámetros `te` y `prov`, y
+mantiene `maxResults` como límite total del run. LinkedIn admite `titleInclude` como lista de
+frases en una ejecución con máximo total. No se lanzan ejecuciones independientes por palabra
+clave. La plantilla Tecnoempleo conserva solo opciones propias del proveedor; los términos,
+ubicación y máximo se toman del perfil común.
+
+Para seleccionar las tres fuentes externas:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs,tecnoempleo,linkedin --confirm-run
+```
+
+El token de Apify disponible puede estar restringido a InfoJobs. Antes de una primera ejecución
+real, LinkedIn debe ser autorizado explícitamente en Apify con permisos limitados. No se ampliaron
+permisos ni se ejecutó el Actor durante el desarrollo.
+
 ## Interfaz web
 
 La aplicación NiceGUI consulta el almacenamiento persistente y utiliza el servicio común
@@ -127,7 +157,7 @@ muestran las ofertas guardadas y su clasificación según la configuración vige
 los adaptadores realmente registrados; se seleccionan de forma independiente y solo se ejecutan
 los marcados. La búsqueda se ejecuta en un hilo de I/O para mantener la interfaz disponible.
 
-InfoJobs y Tecnoempleo mediante Apify pueden generar costes. Al seleccionar cualquiera, la interfaz
+InfoJobs, Tecnoempleo y LinkedIn mediante Apify pueden generar costes. Al seleccionar cualquiera, la interfaz
 requiere confirmación explícita en un diálogo que informa del uso externo y de los posibles cargos.
 Cancelar no llama a ninguna fuente. JSON local no requiere esa confirmación. La interfaz no modifica Excel salvo que
 se conecten expresamente las rutas Excel al servicio; esta página no ofrece esa opción.

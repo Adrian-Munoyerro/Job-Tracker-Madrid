@@ -3,10 +3,11 @@
 from datetime import datetime, timezone
 from typing import Any
 
-from scripts.ejecutar_infojobs import MAX_ITEMS, RUN_INPUT
+from scripts.ejecutar_infojobs import RUN_INPUT
 from scripts.fuentes.apify import ApifyConfigurationError, ApifyRunError, ejecutar_actor_infojobs
 from scripts.fuentes.contratos import ContextoFuente, ErrorAdaptadorFuente, Oferta
 from scripts.fuentes.infojobs import InfoJobsDataError, normalizar_ofertas_infojobs
+from scripts.perfil_busqueda import PerfilBusquedaError, cargar_perfil_busqueda
 
 
 class AdaptadorInfoJobs:
@@ -19,8 +20,20 @@ class AdaptadorInfoJobs:
             )
 
         try:
+            perfil = cargar_perfil_busqueda()
+        except PerfilBusquedaError as error:
+            raise ErrorAdaptadorFuente(f"No se pudo cargar el perfil de búsqueda: {error}") from error
+
+        # InfoJobs acepta una sola query documentada. Sin operadores OR
+        # documentados, se usa el primer término sin lanzar ejecuciones extra.
+        max_items = perfil["max_results_per_source"]
+        run_input = RUN_INPUT.copy()
+        run_input["query"] = perfil["keywords"][0]
+        run_input["maxItems"] = max_items
+        run_input["province"] = perfil["location"].casefold()
+        try:
             ejecucion: dict[str, Any] = ejecutar_actor_infojobs(
-                RUN_INPUT.copy(), max_items=MAX_ITEMS
+                run_input, max_items=max_items
             )
         except (ApifyConfigurationError, ApifyRunError) as error:
             raise ErrorAdaptadorFuente(str(error)) from error

@@ -15,9 +15,11 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/fuentes/infojobs.py`: normaliza resultados InfoJobs y añade procedencia.
 - `scripts/fuentes/tecnoempleo.py` y `scripts/fuentes/adaptador_tecnoempleo.py`: normalizan el esquema documentado de Tecnoempleo, validan campos y delegan la ejecución al cliente Apify.
 - `scripts/fuentes/configuracion_tecnoempleo.py`: carga configuración de búsqueda propia, con una plantilla pública y un override local ignorado por Git; limita `maxResults` a 10.
+- `scripts/perfil_busqueda.py`: carga y valida el perfil compartido desde `config/busqueda.json` o su plantilla, incluyendo ubicación, términos y límite por fuente (1–10).
+- `scripts/fuentes/linkedin.py`, `configuracion_linkedin.py` y `adaptador_linkedin.py`: normaliza y ejecuta el Actor de LinkedIn con campos de procedencia; mantiene `workType` separado de modalidad y omite datos del recruiter.
 - `scripts/fuentes/apify.py`: crea cliente, comprueba InfoJobs y ejecuta los Actors permitidos con límites y errores sanitizados.
 - `scripts/fuentes/contratos.py`: define el contrato de adaptador, contexto y resultados por fuente.
-- `scripts/fuentes/registro.py`: cada fuente incluye descripción y políticas de confirmación/coste; admite hasta cinco conectores externos más JSON local, que no consume cupo externo.
+- `scripts/fuentes/registro.py`: registra InfoJobs, Tecnoempleo y LinkedIn con descripción y políticas de confirmación/coste; admite hasta cinco conectores externos más JSON local, que no consume cupo externo.
 - `scripts/fuentes/entrada_json.py` y `scripts/fuentes/adaptador_infojobs.py`: adaptadores finos que reutilizan importador, ejecutor y normalizador.
 - `scripts/fuentes/orquestador.py`: ejecuta secuencialmente solo las fuentes seleccionadas, mide duración y aísla fallos.
 - `scripts/ejecutar_infojobs.py`: CLI independiente con confirmación explícita.
@@ -56,18 +58,19 @@ Interfaz web local (datos persistidos; demo explícita en `/demo`):
 
 NiceGUI se configura para `http://127.0.0.1:8080`, con `reload=False`. La página Fuentes usa el registro real; el Explorador combina filtros acumulativos y guarda decisiones/notas en `data/decisiones_personales.json`. Las ejecuciones se guardan en `data/historial_ejecuciones.json`; el almacenamiento de ofertas conserva por separado las detecciones por oferta.
 
-Selección multi-fuente (JSON, InfoJobs y Tecnoempleo están registrados; las cinco plazas externas son independientes de JSON):
+Selección multi-fuente (JSON, InfoJobs, Tecnoempleo y LinkedIn están registrados; las cinco plazas externas son independientes de JSON):
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.main --fuentes json
 .\.venv\Scripts\python.exe -m scripts.main --fuentes json,infojobs --confirm-run
 .\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs --confirm-run
 .\.venv\Scripts\python.exe -m scripts.main --fuentes json,tecnoempleo --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --fuentes linkedin --confirm-run
 ```
 
 `--ofertas` solo se acepta cuando se incluye `json`. Por compatibilidad se mantienen
 `--source json` y `--source apify-infojobs`; no se pueden combinar con `--fuentes`.
-InfoJobs y Tecnoempleo requieren selección y `--confirm-run` antes de iniciar cualquier fuente de la orden.
+InfoJobs, Tecnoempleo y LinkedIn requieren selección y `--confirm-run` antes de iniciar cualquier fuente de la orden.
 La confirmación no se solicita ni se infiere por el hecho de que el adaptador esté registrado.
 Las fuentes se ejecutan secuencialmente y cada resultado informa estado, cantidad y duración.
 
@@ -81,7 +84,7 @@ Excel se activa solo al proporcionar juntas las rutas del libro original y del a
 
 Los argumentos se pueden combinar con `--source apify-infojobs --confirm-run`. El original no se modifica; una salida existente recibe backup antes de actualizarse. La integración se probó con libros ficticios temporales, no con el Excel personal.
 
-Los Actors requieren confirmación explícita. InfoJobs limita la búsqueda a cinco ofertas; Tecnoempleo, a diez:
+Los Actors requieren confirmación explícita. El comando legado independiente de InfoJobs conserva su límite de cinco; el perfil común limita el pipeline a diez resultados por fuente:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.main --source apify-infojobs --confirm-run
@@ -94,13 +97,17 @@ Sin `--confirm-run` no se crea el cliente ni se contacta con Apify. Las pruebas 
 
 `config/config.example.json` es la plantilla publicable e incluye `max_experience_years: 2` y `max_publication_age_days: 7`. `config/config.json` es la configuración local ignorada por Git; contiene también el nuevo límite de antigüedad. `max_publication_age_days` y `max_experience_years` aceptan enteros no negativos o `null`.
 
-La configuración de Tecnoempleo es independiente de los filtros generales: `config/tecnoempleo.example.json` se publica y `config/tecnoempleo.json` permite personalizar la búsqueda local; este último está ignorado por Git. `maxResults` se limita a 1–10 en esta primera versión.
+La configuración de opciones específicas de Tecnoempleo es independiente de los filtros generales y del perfil común. Su plantilla se publica; `config/tecnoempleo.json` queda ignorado. `maxResults` procede del perfil común y se limita a 1–10.
 
 `.env.example` es plantilla sin credenciales; `.env` es local e ignorado. Nunca mostrar sus valores. El almacenamiento vive en `data/ofertas_detectadas.json` y sus backups en `backups/`; ambos deben permanecer fuera de Git.
 
 Actor interno: `HlGZYxGXm8F3553Ji`. Actor Store: `igolaizola/infojobs-scraper`. El cliente usa el ID interno. No se ha iniciado una ejecución durante esta revisión.
 
 Tecnoempleo usa `blackfalcondata/tecnoempleo-scraper`, con cobro por ejecución y resultado. El normalizador conserva el esquema estructurado de salario; `descriptionText`/`description` se expone como `requirements` y las tecnologías se copian solo del array estructurado. La búsqueda inicial apunta a Madrid y soporte IT/sistemas con un máximo de diez resultados. No se ejecutó el Actor. El token existente está restringido a InfoJobs, así que Tecnoempleo necesitará autorización explícita antes de poder ejecutarse.
+
+Perfil común: `config/busqueda.json` (ignorado por Git), con plantilla `config/busqueda.example.json`. Incluye ubicación, palabras clave y límite total por fuente de 1–10. LinkedIn está registrado con ID `linkedin` y Actor `valig/linkedin-jobs-scraper`. Traduce Madrid, las frases a `titleInclude`, `datePosted=r604800` y `limit`; los campos `workType` se guardan como `work_type`, nunca como modalidad. La configuración específica está en `config/linkedin.example.json`, y el override `config/linkedin.json` también se ignora.
+
+InfoJobs documenta una sola `query` y no documenta OR; el adaptador usa el primer término del perfil en una ejecución. Tecnoempleo documenta `startUrls` como varias tareas de búsqueda dentro del mismo run, fusionadas y deduplicadas; se forman URL con `te` y `prov` desde las cinco frases y se aplica un `maxResults` total. LinkedIn acepta las cinco frases en `titleInclude` dentro de un run con límite total diez. Ninguna fuente se ejecuta por cada palabra clave. Todos los Actors requieren selección y confirmación explícitas. LinkedIn no se ejecutó; antes de ejecutarlo en vivo habrá que autorizar ese Actor en Apify. El token actual podría no incluirlo y no se cambiaron sus permisos.
 
 ## Pruebas y estado Git
 
@@ -110,7 +117,7 @@ Ejecutar desde PowerShell:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Última suite completa: 267 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
+Última suite completa: 290 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
 
 Último commit observado antes de la integración del orquestador: `852dc03 feat: add configurable experience filtering`. Los cambios actuales no se han confirmado. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
 

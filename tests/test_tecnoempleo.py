@@ -138,24 +138,23 @@ class NormalizarTecnoempleoTests(unittest.TestCase):
 
 
 class ConfiguracionTecnoempleoTests(unittest.TestCase):
-    def test_configuracion_predeterminada_limita_madrid_a_diez_resultados(self) -> None:
+    def test_configuracion_predeterminada_solo_contiene_opciones_del_actor(self) -> None:
         with tempfile.TemporaryDirectory() as temporal:
             with patch(
                 "scripts.fuentes.configuracion_tecnoempleo._RUTA_PERSONAL",
                 Path(temporal) / "no-creada.json",
             ):
                 configuracion = cargar_configuracion_tecnoempleo()
-        self.assertEqual(configuracion["province"], "Madrid")
-        self.assertEqual(configuracion["maxResults"], 10)
-        self.assertIn("Windows", configuracion["query"])
+        self.assertNotIn("province", configuracion)
+        self.assertNotIn("maxResults", configuracion)
+        self.assertNotIn("query", configuracion)
         self.assertTrue(configuracion["includeDetails"])
 
     def test_ruta_personalizada_relativa_al_directorio_actual(self) -> None:
         with tempfile.TemporaryDirectory() as temporal:
             ruta = Path(temporal) / "tecnoempleo.json"
             contenido = {
-                "query": "soporte IT", "province": "Madrid",
-                "professionalSkill": "Soporte Técnico", "maxResults": 4,
+                "professionalSkill": "Soporte Técnico",
                 "includeDetails": False,
             }
             ruta.write_text(json.dumps(contenido), encoding="utf-8")

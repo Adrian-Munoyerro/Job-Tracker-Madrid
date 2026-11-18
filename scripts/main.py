@@ -27,7 +27,7 @@ def _parsear_seleccion(argumentos: argparse.Namespace) -> tuple[str, ...]:
 
 def _mostrar_estado_ejecucion(fuente_id: str, metadatos: object) -> None:
     """Presenta el progreso de una fuente mientras el servicio la procesa."""
-    nombres = {"infojobs": "InfoJobs", "tecnoempleo": "Tecnoempleo"}
+    nombres = {"infojobs": "InfoJobs", "tecnoempleo": "Tecnoempleo", "linkedin": "LinkedIn"}
     nombre = nombres.get(fuente_id)
     if nombre is None or not isinstance(metadatos, dict):
         return
