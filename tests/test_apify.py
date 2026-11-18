@@ -14,12 +14,14 @@ from scripts.fuentes import apify
 from scripts.fuentes.apify import (
     ACTOR_ID,
     ACTOR_STORE_ID,
+    TECNOEMPLEO_ACTOR_ID,
     ApifyConfigurationError,
     ApifyConnectionError,
     ApifyRunError,
     comprobar_conexion_apify,
     crear_cliente_apify,
     ejecutar_actor_infojobs,
+    ejecutar_actor_tecnoempleo,
 )
 from scripts.comprobar_apify import main as main_comprobar_apify
 
@@ -290,6 +292,78 @@ class EjecutarActorInfoJobsTests(unittest.TestCase):
     def test_max_items_debe_ser_positivo(self) -> None:
         with self.assertRaisesRegex(ValueError, "entero positivo"):
             ejecutar_actor_infojobs({}, max_items=0)
+
+
+class EjecutarActorTecnoempleoTests(unittest.TestCase):
+    """Prueba el límite y el aislamiento del Actor Tecnoempleo mediante mocks."""
+
+    def setUp(self) -> None:
+        self.cliente = Mock()
+        self.actor = self.cliente.actor.return_value
+        self.dataset = self.cliente.dataset.return_value
+        self.registros = [{"jobId": f"demo-{indice}"} for indice in range(10)]
+        self.dataset.iterate_items.return_value = iter(self.registros)
+        self.actor.call.return_value = {
+            "id": "run-tecno-10", "status": "SUCCEEDED",
+            "default_dataset_id": "dataset-tecno-10",
+        }
+        self.run_input = {
+            "query": "soporte IT administrador de sistemas Windows Microsoft 365 Active Directory redes",
+            "province": "Madrid", "professionalSkill": "Soporte Técnico",
+            "maxResults": 10, "includeDetails": True, "descriptionMaxLength": 3000,
+        }
+
+    def test_ejecuta_solo_tecnoempleo_y_recupera_hasta_diez_registros(self) -> None:
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            resultado = ejecutar_actor_tecnoempleo(self.run_input, max_items=10)
+
+        self.cliente.actor.assert_called_once_with(TECNOEMPLEO_ACTOR_ID)
+        self.assertNotEqual(TECNOEMPLEO_ACTOR_ID, ACTOR_ID)
+        self.assertNotEqual(TECNOEMPLEO_ACTOR_ID, ACTOR_STORE_ID)
+        self.actor.call.assert_called_once_with(
+            run_input=self.run_input,
+            max_items=10,
+            run_timeout=timedelta(minutes=4),
+            wait_duration=timedelta(minutes=5),
+        )
+        self.cliente.dataset.assert_called_once_with("dataset-tecno-10")
+        self.dataset.iterate_items.assert_called_once_with(limit=10)
+        self.assertEqual(resultado["run_id"], "run-tecno-10")
+        self.assertEqual(resultado["dataset_id"], "dataset-tecno-10")
+        self.assertEqual(resultado["records"], self.registros)
+
+    def test_fallo_de_conexion_no_expone_respuesta(self) -> None:
+        self.actor.call.side_effect = ConnectionError("detalle de conexión privado")
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            with self.assertRaisesRegex(ApifyRunError, "error de conexión") as error:
+                ejecutar_actor_tecnoempleo(self.run_input, max_items=10)
+        self.assertNotIn("privado", str(error.exception))
+        self.cliente.dataset.assert_not_called()
+
+    def test_error_403_se_sanitiza_y_no_recupera_dataset(self) -> None:
+        self.actor.call.side_effect = ComprobarConexionApifyTests._error_api(403)
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            with self.assertRaisesRegex(ApifyRunError, "Permisos insuficientes") as error:
+                ejecutar_actor_tecnoempleo(self.run_input, max_items=10)
+        self.assertNotIn("detalle privado", str(error.exception))
+        self.cliente.dataset.assert_not_called()
+
+    def test_estado_fallido_no_consulta_dataset(self) -> None:
+        self.actor.call.return_value["status"] = "FAILED"
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            with self.assertRaisesRegex(ApifyRunError, "estado FAILED"):
+                ejecutar_actor_tecnoempleo(self.run_input, max_items=10)
+        self.cliente.dataset.assert_not_called()
+
+    def test_lote_mayor_que_el_limite_o_inconsistente_se_rechaza_antes_de_crear_cliente(self) -> None:
+        with patch.object(apify, "crear_cliente_apify") as crear:
+            with self.assertRaisesRegex(ValueError, "entre 1 y 10"):
+                ejecutar_actor_tecnoempleo(self.run_input, max_items=11)
+            with self.assertRaisesRegex(ValueError, "coincidir"):
+                ejecutar_actor_tecnoempleo(self.run_input, max_items=5)
+            with self.assertRaisesRegex(ValueError, "diccionario"):
+                ejecutar_actor_tecnoempleo(None, max_items=10)  # type: ignore[arg-type]
+        crear.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

@@ -91,6 +91,8 @@ class WebDataTests(unittest.TestCase):
         self.assertEqual(set(por_id), set(web_app.REGISTRO_FUENTES.ids))
         self.assertFalse(por_id["json"].puede_tener_coste)
         self.assertTrue(por_id["infojobs"].puede_tener_coste)
+        self.assertTrue(por_id["tecnoempleo"].puede_tener_coste)
+        self.assertTrue(por_id["tecnoempleo"].requiere_confirmacion)
         self.assertTrue(all(fuente.descripcion for fuente in fuentes))
         self.assertLessEqual(len(fuentes), 5)
 

@@ -382,7 +382,7 @@ def _render_fuentes() -> None:
     with ui.dialog() as dialog, ui.card().classes("bg-slate-900 text-white"):
         ui.label("Confirmación de servicio externo").classes("text-lg font-semibold")
         ui.label(
-            "InfoJobs se ejecuta mediante Apify, un servicio externo que puede generar costes. "
+            "Las fuentes facturables seleccionadas usan servicios externos y pueden generar costes. "
             "La búsqueda solo comenzará si confirmas ahora."
         ).classes("text-sm text-slate-300")
         with ui.row().classes("justify-end w-full"):

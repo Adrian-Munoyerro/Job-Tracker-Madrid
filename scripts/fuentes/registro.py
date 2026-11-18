@@ -8,7 +8,9 @@ from typing import Callable, Iterable
 from scripts.fuentes.contratos import AdaptadorFuente
 
 
-MAX_FUENTES = 5
+MAX_CONECTORES_EXTERNOS = 5
+# Compatibilidad para código que importaba el nombre anterior.
+MAX_FUENTES = MAX_CONECTORES_EXTERNOS
 
 
 class ErrorRegistroFuentes(ValueError):
@@ -17,7 +19,11 @@ class ErrorRegistroFuentes(ValueError):
 
 @dataclass(frozen=True)
 class DefinicionFuente:
-    """Metadatos de una fuente sin ejecutarla ni crear su adaptador."""
+    """Metadatos de una fuente sin ejecutarla ni crear su adaptador.
+
+    ``es_externa`` distingue conectores de empleo externos de entradas locales
+    como JSON para aplicar el cupo de fuentes sin limitar la importación local.
+    """
 
     fuente_id: str
     nombre: str
@@ -25,6 +31,7 @@ class DefinicionFuente:
     descripcion: str = ""
     requiere_confirmacion: bool = False
     puede_tener_coste: bool = False
+    es_externa: bool = False
 
 
 class RegistroFuentes:
@@ -32,9 +39,10 @@ class RegistroFuentes:
 
     def __init__(self, fuentes: Iterable[DefinicionFuente]) -> None:
         definiciones = tuple(fuentes)
-        if len(definiciones) > MAX_FUENTES:
+        conectores_externos = sum(fuente.es_externa for fuente in definiciones)
+        if conectores_externos > MAX_CONECTORES_EXTERNOS:
             raise ErrorRegistroFuentes(
-                f"El registro admite como máximo {MAX_FUENTES} fuentes."
+                f"El registro admite como máximo {MAX_CONECTORES_EXTERNOS} conectores externos."
             )
 
         ids = [fuente.fuente_id for fuente in definiciones]
@@ -51,9 +59,12 @@ class RegistroFuentes:
             not isinstance(fuente.nombre, str)
             or not fuente.nombre.strip()
             or not callable(fuente.crear_adaptador)
+            or not isinstance(fuente.es_externa, bool)
             for fuente in definiciones
         ):
-            raise ErrorRegistroFuentes("Cada fuente requiere nombre y fábrica de adaptador.")
+            raise ErrorRegistroFuentes(
+                "Cada fuente requiere nombre, fábrica de adaptador y tipo externo válido."
+            )
 
         self._fuentes = {fuente.fuente_id: fuente for fuente in definiciones}
 
@@ -71,20 +82,21 @@ class RegistroFuentes:
         ids = tuple(seleccion)
         if not ids:
             raise ErrorRegistroFuentes("Selecciona al menos una fuente.")
-        if len(ids) > MAX_FUENTES:
-            raise ErrorRegistroFuentes(
-                f"Puedes seleccionar como máximo {MAX_FUENTES} fuentes."
-            )
         if any(not isinstance(fuente_id, str) or not fuente_id for fuente_id in ids):
             raise ErrorRegistroFuentes("Cada selección de fuente debe ser un ID de texto no vacío.")
         if len(set(ids)) != len(ids):
             raise ErrorRegistroFuentes("La selección contiene fuentes duplicadas.")
-        return tuple(self.obtener(fuente_id) for fuente_id in ids)
+        definiciones = tuple(self.obtener(fuente_id) for fuente_id in ids)
+        if sum(fuente.es_externa for fuente in definiciones) > MAX_CONECTORES_EXTERNOS:
+            raise ErrorRegistroFuentes(
+                f"Puedes seleccionar como máximo {MAX_CONECTORES_EXTERNOS} conectores externos."
+            )
+        return definiciones
 
 
 def _crear_registro_predeterminado() -> RegistroFuentes:
-    # Las fábricas cargan módulos y crean adaptadores solo cuando una fuente
-    # seleccionada va a ejecutarse; registrar InfoJobs no crea un cliente.
+    # Las fábricas crean adaptadores solo cuando una fuente seleccionada va a
+    # ejecutarse; registrar un Actor no crea clientes ni inicia servicios.
     def crear_adaptador_json() -> AdaptadorFuente:
         from scripts.fuentes.entrada_json import AdaptadorEntradaJson
 
@@ -94,6 +106,11 @@ def _crear_registro_predeterminado() -> RegistroFuentes:
         from scripts.fuentes.adaptador_infojobs import AdaptadorInfoJobs
 
         return AdaptadorInfoJobs()
+
+    def crear_adaptador_tecnoempleo() -> AdaptadorFuente:
+        from scripts.fuentes.adaptador_tecnoempleo import AdaptadorTecnoempleo
+
+        return AdaptadorTecnoempleo()
 
     return RegistroFuentes(
         (
@@ -110,6 +127,16 @@ def _crear_registro_predeterminado() -> RegistroFuentes:
                 descripcion="Busca ofertas en InfoJobs mediante un Actor de Apify; el servicio externo puede generar costes.",
                 requiere_confirmacion=True,
                 puede_tener_coste=True,
+                es_externa=True,
+            ),
+            DefinicionFuente(
+                fuente_id="tecnoempleo",
+                nombre="Tecnoempleo mediante Apify",
+                crear_adaptador=crear_adaptador_tecnoempleo,
+                descripcion="Busca ofertas en Tecnoempleo mediante un Actor de Apify; requiere confirmación y puede generar costes.",
+                requiere_confirmacion=True,
+                puede_tener_coste=True,
+                es_externa=True,
             ),
         )
     )

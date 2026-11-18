@@ -27,9 +27,11 @@ def _parsear_seleccion(argumentos: argparse.Namespace) -> tuple[str, ...]:
 
 def _mostrar_estado_ejecucion(fuente_id: str, metadatos: object) -> None:
     """Presenta el progreso de una fuente mientras el servicio la procesa."""
-    if fuente_id != "infojobs" or not isinstance(metadatos, dict):
+    nombres = {"infojobs": "InfoJobs", "tecnoempleo": "Tecnoempleo"}
+    nombre = nombres.get(fuente_id)
+    if nombre is None or not isinstance(metadatos, dict):
         return
-    print("Fuente: Apify (InfoJobs)", flush=True)
+    print(f"Fuente: Apify ({nombre})", flush=True)
     print(f"Run ID de Apify: {metadatos.get('run_id')}", flush=True)
     print(f"Estado de ejecución: {metadatos.get('status')}", flush=True)
     print("La extracción terminó; el procesamiento todavía está pendiente.", flush=True)
@@ -48,8 +50,8 @@ def _mostrar_resultado(resultado: ResultadoBusqueda) -> None:
             print(f"{linea}; error: {fuente.error}", file=destino)
         else:
             print(linea, file=destino)
-        if fuente.fuente_id == "infojobs" and fuente.estado == "exito":
-            detalles = resultado.metadatos_ejecucion.get("infojobs", {})
+        if fuente.fuente_id in {"infojobs", "tecnoempleo"} and fuente.estado == "exito":
+            detalles = resultado.metadatos_ejecucion.get(fuente.fuente_id, {})
             cuenta = detalles.get("records_count", 0)
             print(f"Registros recuperados: {cuenta}")
             print(f"Ofertas normalizadas: {fuente.cantidad}")

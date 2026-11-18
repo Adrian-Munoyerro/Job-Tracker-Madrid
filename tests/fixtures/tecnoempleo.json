@@ -1,0 +1,28 @@
+{
+  "jobId": "demo-job-7421",
+  "jobKey": "demo-key-7421",
+  "title": "Técnico de soporte IT",
+  "company": "Empresa Ficticia Madrid",
+  "location": "Madrid",
+  "province": "Madrid",
+  "country": "España",
+  "workArrangement": "HYBRID",
+  "category": "Soporte Técnico",
+  "technologies": [
+    "Windows",
+    "Microsoft 365",
+    "Active Directory",
+    "Redes"
+  ],
+  "description": "Descripción ficticia de una oferta de soporte técnico.",
+  "descriptionText": "Descripción ficticia de una oferta de soporte técnico.",
+  "employmentType": "FULL_TIME",
+  "contractType": "Indefinido",
+  "experienceLevel": "0-2 años",
+  "publishDateISO": "2026-11-12T00:00:00.000Z",
+  "url": "https://jobs.example.invalid/oferta/demo-job-7421",
+  "salaryMin": 28000,
+  "salaryMax": 32000,
+  "salaryCurrency": "EUR",
+  "salaryHidden": false
+}

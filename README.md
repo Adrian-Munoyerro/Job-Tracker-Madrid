@@ -60,7 +60,7 @@ deben proporcionarse juntos.
   --excel-salida "salida\Seguimiento.xlsx"
 ```
 
-Las fuentes implementadas son `json` e `infojobs`. Se pueden seleccionar varias con
+Las fuentes implementadas son `json`, `infojobs` y `tecnoempleo`. Se pueden seleccionar varias con
 `--fuentes`; si se omite, se conserva JSON como valor predeterminado. `--ofertas` solo se
 permite si se selecciona JSON:
 
@@ -68,12 +68,24 @@ permite si se selecciona JSON:
 .\.venv\Scripts\python.exe -m scripts.main --fuentes json
 .\.venv\Scripts\python.exe -m scripts.main --fuentes json,infojobs --confirm-run
 .\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --fuentes json,tecnoempleo --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --fuentes tecnoempleo --confirm-run
 ```
 
-InfoJobs utiliza un Actor de Apify que puede generar cargos. Solo se ejecuta al seleccionarlo
-y proporcionar `--confirm-run`; registrar una fuente no la ejecuta. `--source json` y
+InfoJobs y Tecnoempleo utilizan Actors de Apify que pueden generar cargos. Solo se ejecutan
+cuando se seleccionan y se proporciona `--confirm-run`; registrar una fuente no la ejecuta.
+JSON local no consume una plaza del límite de cinco conectores externos. `--source json` y
 `--source apify-infojobs` continúan disponibles temporalmente para compatibilidad, pero no se
 pueden combinar con `--fuentes`.
+
+Tecnoempleo usa `blackfalcondata/tecnoempleo-scraper`. Su configuración se carga desde
+`config/tecnoempleo.json`, si existe; de lo contrario se usa la plantilla
+`config/tecnoempleo.example.json`. Copia la plantilla al archivo local para cambiar consulta,
+provincia, categoría y opciones sin editar el adaptador. La validación limita esta primera versión
+a un máximo de diez resultados por ejecución. La configuración personal está ignorada por Git.
+En PowerShell se puede crear con `Copy-Item config/tecnoempleo.example.json config/tecnoempleo.json`.
+El token Apify disponible para este proyecto tiene permisos restringidos a InfoJobs, así que
+Tecnoempleo no podrá ejecutarse hasta que se autorice expresamente ese Actor en Apify.
 
 `--configuracion` selecciona el archivo de preferencias, `--ofertas` selecciona el JSON de
 entrada cuando JSON está entre las fuentes y `--almacenamiento` permite elegir el archivo de
@@ -115,9 +127,9 @@ muestran las ofertas guardadas y su clasificación según la configuración vige
 los adaptadores realmente registrados; se seleccionan de forma independiente y solo se ejecutan
 los marcados. La búsqueda se ejecuta en un hilo de I/O para mantener la interfaz disponible.
 
-InfoJobs mediante Apify puede generar costes. Al seleccionarlo, la interfaz requiere confirmación
-explícita en un diálogo que informa del uso externo y de los posibles cargos. Cancelar no llama a
-ninguna fuente. JSON local no requiere esa confirmación. La interfaz no modifica Excel salvo que
+InfoJobs y Tecnoempleo mediante Apify pueden generar costes. Al seleccionar cualquiera, la interfaz
+requiere confirmación explícita en un diálogo que informa del uso externo y de los posibles cargos.
+Cancelar no llama a ninguna fuente. JSON local no requiere esa confirmación. La interfaz no modifica Excel salvo que
 se conecten expresamente las rutas Excel al servicio; esta página no ofrece esa opción.
 
 El modo normal no usa estadísticas ficticias. Si el almacenamiento aún no tiene ofertas, se muestra

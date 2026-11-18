@@ -11,9 +11,11 @@ from apify_client import ApifyClient
 from apify_client.errors import ApifyApiError, ForbiddenError, NotFoundError, UnauthorizedError
 from dotenv import load_dotenv
 
+from scripts.fuentes.configuracion_tecnoempleo import MAX_RESULTADOS_TECNOEMPLEO
 
 ACTOR_ID = "HlGZYxGXm8F3553Ji"
 ACTOR_STORE_ID = "igolaizola/infojobs-scraper"
+TECNOEMPLEO_ACTOR_ID = "blackfalcondata/tecnoempleo-scraper"
 _RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
 
 
@@ -124,20 +126,20 @@ def _resumir_error_apify(error: ApifyApiError, operacion: str) -> str:
     return f"Error de Apify durante {operacion} (HTTP {error.status_code})."
 
 
-def ejecutar_actor_infojobs(
-    run_input: dict[str, Any], max_items: int
+def _ejecutar_actor(
+    actor_id: str,
+    run_input: dict[str, Any],
+    max_items: int,
 ) -> dict[str, Any]:
-    """Ejecuta el Actor, espera su fin y recupera hasta ``max_items`` resultados.
-
-    El Actor debe finalizar con estado ``SUCCEEDED`` y proporcionar un dataset.
-    Los tiempos de ejecución y espera están acotados para esta primera ejecución.
-    """
+    """Ejecuta el Actor indicado y devuelve únicamente un resumen y su dataset."""
     if isinstance(max_items, bool) or not isinstance(max_items, int) or max_items <= 0:
         raise ValueError("max_items debe ser un entero positivo.")
+    if not isinstance(run_input, dict):
+        raise ValueError("run_input debe ser un diccionario.")
 
     cliente = crear_cliente_apify()
     try:
-        run = cliente.actor(ACTOR_ID).call(
+        run = cliente.actor(actor_id).call(
             run_input=run_input,
             max_items=max_items,
             run_timeout=timedelta(minutes=4),
@@ -176,3 +178,33 @@ def ejecutar_actor_infojobs(
         "status": status,
         "records": registros,
     }
+
+
+def ejecutar_actor_infojobs(
+    run_input: dict[str, Any], max_items: int
+) -> dict[str, Any]:
+    """Ejecuta InfoJobs y recupera hasta ``max_items`` resultados."""
+    return _ejecutar_actor(ACTOR_ID, run_input, max_items)
+
+
+def ejecutar_actor_tecnoempleo(
+    run_input: dict[str, Any], max_items: int
+) -> dict[str, Any]:
+    """Ejecuta exclusivamente el Actor Tecnoempleo con un máximo de diez items.
+
+    Tanto la consulta al Actor como la lectura de su dataset respetan el límite
+    configurado. La fuente requiere confirmación en su adaptador y no utiliza
+    un tope monetario de Apify porque su precio se calcula por resultado.
+    """
+    if isinstance(max_items, bool) or not isinstance(max_items, int):
+        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+    if not 1 <= max_items <= MAX_RESULTADOS_TECNOEMPLEO:
+        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+    if not isinstance(run_input, dict):
+        raise ValueError("run_input debe ser un diccionario.")
+    max_results = run_input.get("maxResults")
+    if isinstance(max_results, bool) or not isinstance(max_results, int):
+        raise ValueError("run_input debe incluir un maxResults entero.")
+    if max_results != max_items:
+        raise ValueError("maxResults debe coincidir con el límite de ejecución.")
+    return _ejecutar_actor(TECNOEMPLEO_ACTOR_ID, run_input, max_items)

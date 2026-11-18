@@ -13,9 +13,11 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/importar_ofertas.py`: carga JSON y valida ofertas y URLs.
 - `scripts/cargar_configuracion.py`: valida estrictamente listas, umbral de puntuación, experiencia y antigüedad de publicación.
 - `scripts/fuentes/infojobs.py`: normaliza resultados InfoJobs y añade procedencia.
-- `scripts/fuentes/apify.py`: crea cliente, comprueba el Actor y ejecuta búsquedas limitadas con errores sanitizados.
+- `scripts/fuentes/tecnoempleo.py` y `scripts/fuentes/adaptador_tecnoempleo.py`: normalizan el esquema documentado de Tecnoempleo, validan campos y delegan la ejecución al cliente Apify.
+- `scripts/fuentes/configuracion_tecnoempleo.py`: carga configuración de búsqueda propia, con una plantilla pública y un override local ignorado por Git; limita `maxResults` a 10.
+- `scripts/fuentes/apify.py`: crea cliente, comprueba InfoJobs y ejecuta los Actors permitidos con límites y errores sanitizados.
 - `scripts/fuentes/contratos.py`: define el contrato de adaptador, contexto y resultados por fuente.
-- `scripts/fuentes/registro.py`: cada fuente registrada incluye una descripción además de sus políticas de confirmación/coste.
+- `scripts/fuentes/registro.py`: cada fuente incluye descripción y políticas de confirmación/coste; admite hasta cinco conectores externos más JSON local, que no consume cupo externo.
 - `scripts/fuentes/entrada_json.py` y `scripts/fuentes/adaptador_infojobs.py`: adaptadores finos que reutilizan importador, ejecutor y normalizador.
 - `scripts/fuentes/orquestador.py`: ejecuta secuencialmente solo las fuentes seleccionadas, mide duración y aísla fallos.
 - `scripts/ejecutar_infojobs.py`: CLI independiente con confirmación explícita.
@@ -28,7 +30,7 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/historial_ejecuciones.py`: registra resúmenes de ejecuciones en `data/historial_ejecuciones.json`, con validación, identificadores únicos, orden temporal, bloqueo y reemplazo atómico. No conserva ofertas ni errores sin sanitizar.
 - `scripts/decisiones_ofertas.py`: almacena decisiones y notas personales en un JSON independiente, con escritura atómica e identidad por fuente/ID o URL normalizada.
 - `scripts/web/explorador_ofertas.py`: prepara filas reales, combina búsquedas y filtros, ordena resultados y valida enlaces externos.
-- `app.py` y `scripts/web/`: interfaz NiceGUI 4.0.0 conectada al servicio de búsqueda y al almacenamiento. Fuentes se seleccionan individualmente; InfoJobs requiere confirmación explícita de uso externo y posibles costes. Dashboard y Ofertas usan datos persistidos; el Historial lee las ejecuciones completas desde JSON, incluso después de reiniciar. Las notas/decisiones personales permanecen separadas. Vista demo solo en `/demo`. Escucha en `127.0.0.1:8080`, sin recarga automática.
+- `app.py` y `scripts/web/`: interfaz NiceGUI 4.0.0 conectada al servicio de búsqueda y al almacenamiento. Las fuentes se seleccionan individualmente; los Actors facturables requieren confirmación explícita. Dashboard y Ofertas usan datos persistidos; el Historial lee las ejecuciones completas desde JSON, incluso después de reiniciar. Las notas/decisiones personales permanecen separadas. Vista demo solo en `/demo`. Escucha en `127.0.0.1:8080`, sin recarga automática.
 - `scripts/exportar_excel.py`: exporta las categorías del filtrador a una hoja separada, conserva anotaciones personales y trabaja sobre una salida distinta del original con verificación, backup y reemplazo atómico.
 
 Para que Excel reciba las fechas de detección autoritativas, `persistir_ofertas()` conserva sus claves de retorno actuales y añade `nuevas_ofertas_con_metadatos` y `ofertas_actualizadas_con_metadatos`, con `first_seen_at` y `last_seen_at`.
@@ -42,8 +44,8 @@ En modo Apify, `main.py` muestra Run ID, estado y que el procesamiento está pen
 JSON, fuente predeterminada:
 
 ```powershell
-..\.venv\Scripts\python.exe -m scripts.main
-..\.venv\Scripts\python.exe -m scripts.main --ofertas ruta\ofertas.json --configuracion ruta\config.json
+.\.venv\Scripts\python.exe -m scripts.main
+.\.venv\Scripts\python.exe -m scripts.main --ofertas ruta\ofertas.json --configuracion ruta\config.json
 ```
 
 Interfaz web local (datos persistidos; demo explícita en `/demo`):
@@ -54,34 +56,36 @@ Interfaz web local (datos persistidos; demo explícita en `/demo`):
 
 NiceGUI se configura para `http://127.0.0.1:8080`, con `reload=False`. La página Fuentes usa el registro real; el Explorador combina filtros acumulativos y guarda decisiones/notas en `data/decisiones_personales.json`. Las ejecuciones se guardan en `data/historial_ejecuciones.json`; el almacenamiento de ofertas conserva por separado las detecciones por oferta.
 
-Selección multi-fuente (actualmente están implementadas JSON e InfoJobs):
+Selección multi-fuente (JSON, InfoJobs y Tecnoempleo están registrados; las cinco plazas externas son independientes de JSON):
 
 ```powershell
-..\.venv\Scripts\python.exe -m scripts.main --fuentes json
-..\.venv\Scripts\python.exe -m scripts.main --fuentes json,infojobs --confirm-run
-..\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --fuentes json
+.\.venv\Scripts\python.exe -m scripts.main --fuentes json,infojobs --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --fuentes json,tecnoempleo --confirm-run
 ```
 
 `--ofertas` solo se acepta cuando se incluye `json`. Por compatibilidad se mantienen
 `--source json` y `--source apify-infojobs`; no se pueden combinar con `--fuentes`.
-InfoJobs requiere selección y `--confirm-run` antes de iniciar cualquier fuente de la orden.
+InfoJobs y Tecnoempleo requieren selección y `--confirm-run` antes de iniciar cualquier fuente de la orden.
 La confirmación no se solicita ni se infiere por el hecho de que el adaptador esté registrado.
 Las fuentes se ejecutan secuencialmente y cada resultado informa estado, cantidad y duración.
 
 Excel se activa solo al proporcionar juntas las rutas del libro original y del archivo de salida:
 
 ```powershell
-..\.venv\Scripts\python.exe -m scripts.main `
+.\.venv\Scripts\python.exe -m scripts.main `
   --excel-original "C:\ruta\libro_original.xlsx" `
   --excel-salida "salida\Seguimiento.xlsx"
 ```
 
 Los argumentos se pueden combinar con `--source apify-infojobs --confirm-run`. El original no se modifica; una salida existente recibe backup antes de actualizarse. La integración se probó con libros ficticios temporales, no con el Excel personal.
 
-Apify requiere confirmación explícita y la búsqueda está limitada a cinco resultados:
+Los Actors requieren confirmación explícita. InfoJobs limita la búsqueda a cinco ofertas; Tecnoempleo, a diez:
 
 ```powershell
-..\.venv\Scripts\python.exe -m scripts.main --source apify-infojobs --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --source apify-infojobs --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --fuentes tecnoempleo --confirm-run
 ```
 
 Sin `--confirm-run` no se crea el cliente ni se contacta con Apify. Las pruebas usan mocks y no ejecutan Actors.
@@ -90,19 +94,23 @@ Sin `--confirm-run` no se crea el cliente ni se contacta con Apify. Las pruebas 
 
 `config/config.example.json` es la plantilla publicable e incluye `max_experience_years: 2` y `max_publication_age_days: 7`. `config/config.json` es la configuración local ignorada por Git; contiene también el nuevo límite de antigüedad. `max_publication_age_days` y `max_experience_years` aceptan enteros no negativos o `null`.
 
+La configuración de Tecnoempleo es independiente de los filtros generales: `config/tecnoempleo.example.json` se publica y `config/tecnoempleo.json` permite personalizar la búsqueda local; este último está ignorado por Git. `maxResults` se limita a 1–10 en esta primera versión.
+
 `.env.example` es plantilla sin credenciales; `.env` es local e ignorado. Nunca mostrar sus valores. El almacenamiento vive en `data/ofertas_detectadas.json` y sus backups en `backups/`; ambos deben permanecer fuera de Git.
 
 Actor interno: `HlGZYxGXm8F3553Ji`. Actor Store: `igolaizola/infojobs-scraper`. El cliente usa el ID interno. No se ha iniciado una ejecución durante esta revisión.
+
+Tecnoempleo usa `blackfalcondata/tecnoempleo-scraper`, con cobro por ejecución y resultado. El normalizador conserva el esquema estructurado de salario; `descriptionText`/`description` se expone como `requirements` y las tecnologías se copian solo del array estructurado. La búsqueda inicial apunta a Madrid y soporte IT/sistemas con un máximo de diez resultados. No se ejecutó el Actor. El token existente está restringido a InfoJobs, así que Tecnoempleo necesitará autorización explícita antes de poder ejecutarse.
 
 ## Pruebas y estado Git
 
 Ejecutar desde PowerShell:
 
 ```powershell
-..\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Última suite completa: 242 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
+Última suite completa: 267 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
 
 Último commit observado antes de la integración del orquestador: `852dc03 feat: add configurable experience filtering`. Los cambios actuales no se han confirmado. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
 
@@ -111,10 +119,11 @@ Ejecutar desde PowerShell:
 1. Validar una extracción real solo con confirmación explícita y revisar sus resultados.
 2. Probar deduplicación entre ejecuciones y fuentes con almacenamiento temporal.
 3. Si se desea validar con un libro real, hacerlo posteriormente sobre una copia de trabajo indicada por el usuario; esta implementación se verificó solo con libros ficticios y temporales.
-4. Añadir hasta tres fuentes adicionales mediante adaptadores independientes y fuentes autorizadas.
-5. Evaluar configuración individual de búsqueda por fuente sin mezclarla con las preferencias del filtro.
-6. Probar visualmente el Explorador y el historial persistente con ejecuciones de prueba.
-7. Completar documentación de instalación y preparar publicación segura en GitHub.
+4. Añadir hasta tres fuentes externas adicionales mediante adaptadores independientes y fuentes autorizadas.
+5. Revisar y, si se autoriza, ampliar el alcance del token Apify para Tecnoempleo; nunca cambiar permisos automáticamente.
+6. Validar la relevancia de la consulta inicial de Tecnoempleo con una ejecución aprobada, porque su semántica aún no se verificó en vivo.
+7. Probar visualmente el Explorador y el historial persistente con ejecuciones de prueba.
+8. Completar documentación de instalación y preparar publicación segura en GitHub.
 
 ## Instrucciones para nuevas conversaciones
 

@@ -7,12 +7,14 @@ import unittest
 from unittest.mock import patch
 
 from scripts.fuentes.adaptador_infojobs import AdaptadorInfoJobs
+from scripts.fuentes.adaptador_tecnoempleo import AdaptadorTecnoempleo
 from scripts.fuentes.contratos import ContextoFuente, ErrorAdaptadorFuente
 from scripts.fuentes.entrada_json import AdaptadorEntradaJson
+from scripts.fuentes.orquestador import orquestar_fuentes
 from scripts.fuentes.registro import (
     DefinicionFuente,
     ErrorRegistroFuentes,
-    MAX_FUENTES,
+    MAX_CONECTORES_EXTERNOS,
     REGISTRO_FUENTES,
     RegistroFuentes,
 )
@@ -21,22 +23,44 @@ from scripts.fuentes.registro import (
 class RegistroFuentesTests(unittest.TestCase):
     @staticmethod
     def definicion(fuente_id: str) -> DefinicionFuente:
-        return DefinicionFuente(fuente_id, fuente_id, lambda: object())  # type: ignore[arg-type]
+        return DefinicionFuente(
+            fuente_id, fuente_id, lambda: object(), es_externa=True  # type: ignore[arg-type]
+        )
 
     def test_registro_inicial_contiene_solo_fuentes_implementadas(self) -> None:
-        self.assertEqual(REGISTRO_FUENTES.ids, ("json", "infojobs"))
+        self.assertEqual(REGISTRO_FUENTES.ids, ("json", "infojobs", "tecnoempleo"))
         infojobs = REGISTRO_FUENTES.obtener("infojobs")
         self.assertTrue(infojobs.requiere_confirmacion)
         self.assertTrue(infojobs.puede_tener_coste)
+        tecnoempleo = REGISTRO_FUENTES.obtener("tecnoempleo")
+        self.assertTrue(tecnoempleo.es_externa)
+        self.assertTrue(tecnoempleo.requiere_confirmacion)
+        self.assertTrue(tecnoempleo.puede_tener_coste)
+        self.assertFalse(REGISTRO_FUENTES.obtener("json").es_externa)
 
     def test_limite_de_cinco_fuentes(self) -> None:
         registro = RegistroFuentes(
-            self.definicion(f"fuente-{indice}") for indice in range(MAX_FUENTES)
+            self.definicion(f"fuente-{indice}") for indice in range(MAX_CONECTORES_EXTERNOS)
         )
-        self.assertEqual(len(registro.ids), MAX_FUENTES)
+        self.assertEqual(len(registro.ids), MAX_CONECTORES_EXTERNOS)
         with self.assertRaisesRegex(ErrorRegistroFuentes, "máximo"):
             RegistroFuentes(
-                self.definicion(f"fuente-{indice}") for indice in range(MAX_FUENTES + 1)
+                self.definicion(f"fuente-{indice}")
+                for indice in range(MAX_CONECTORES_EXTERNOS + 1)
+            )
+
+    def test_entrada_json_no_consume_cupo_de_conectores_externos(self) -> None:
+        definiciones = [DefinicionFuente("json", "JSON", lambda: object())]
+        definiciones.extend(
+            self.definicion(f"externa-{indice}")
+            for indice in range(MAX_CONECTORES_EXTERNOS)
+        )
+        registro = RegistroFuentes(definiciones)
+        seleccion = registro.validar_seleccion(registro.ids)
+        self.assertEqual(len(seleccion), 6)
+        with self.assertRaisesRegex(ErrorRegistroFuentes, "conectores externos"):
+            RegistroFuentes(
+                definiciones + [self.definicion("externa-extra")]
             )
 
     def test_rechaza_ids_duplicados_en_el_registro(self) -> None:
@@ -118,6 +142,92 @@ class AdaptadorInfoJobsTests(unittest.TestCase):
         self.assertEqual(eventos[0][1], {
             "run_id": "run-mock", "status": "SUCCEEDED", "records_count": 1
         })
+
+
+class AdaptadorTecnoempleoTests(unittest.TestCase):
+    @staticmethod
+    def cargar_fixture() -> list[dict[str, object]]:
+        ruta = Path(__file__).parent / "fixtures" / "tecnoempleo.json"
+        return [json.loads(ruta.read_text(encoding="utf-8"))]
+
+    def test_exige_confirmacion_antes_de_leer_configuracion_o_ejecutar(self) -> None:
+        with (
+            patch("scripts.fuentes.adaptador_tecnoempleo.cargar_configuracion_tecnoempleo") as cargar,
+            patch("scripts.fuentes.adaptador_tecnoempleo.ejecutar_actor_tecnoempleo") as ejecutar,
+        ):
+            with self.assertRaisesRegex(ErrorAdaptadorFuente, "--confirm-run"):
+                AdaptadorTecnoempleo().ejecutar(ContextoFuente())
+        cargar.assert_not_called()
+        ejecutar.assert_not_called()
+
+    def test_configura_limite_normaliza_y_notifica_la_ejecucion(self) -> None:
+        from scripts.fuentes.configuracion_tecnoempleo import cargar_configuracion_tecnoempleo
+
+        config = cargar_configuracion_tecnoempleo(
+            Path(__file__).resolve().parents[1] / "config" / "tecnoempleo.example.json"
+        )
+        ejecucion = {
+            "run_id": "run-tecno-mock", "dataset_id": "dataset-tecno-mock",
+            "status": "SUCCEEDED", "records": self.cargar_fixture(),
+        }
+        eventos: list[tuple[str, dict[str, object]]] = []
+        contexto = ContextoFuente(
+            confirm_run=True,
+            notificar_ejecucion=lambda fuente, metadata: eventos.append((fuente, dict(metadata))),
+        )
+        with (
+            patch("scripts.fuentes.adaptador_tecnoempleo.cargar_configuracion_tecnoempleo", return_value=config),
+            patch("scripts.fuentes.adaptador_tecnoempleo.ejecutar_actor_tecnoempleo", return_value=ejecucion) as ejecutar,
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar_infojobs,
+        ):
+            ofertas = AdaptadorTecnoempleo().ejecutar(contexto)
+
+        ejecutar.assert_called_once_with(config, max_items=10)
+        ejecutar_infojobs.assert_not_called()
+        self.assertEqual(ofertas[0]["source"], "tecnoempleo")
+        self.assertEqual(ofertas[0]["source_run_id"], "run-tecno-mock")
+        self.assertEqual(eventos[0][0], "tecnoempleo")
+        self.assertEqual(eventos[0][1]["records_count"], 1)
+        self.assertTrue(ofertas[0]["captured_at"].endswith("Z"))
+
+    def test_fallo_de_ejecucion_se_convierte_en_error_de_fuente(self) -> None:
+        from scripts.fuentes.apify import ApifyRunError
+
+        with (
+            patch("scripts.fuentes.adaptador_tecnoempleo.cargar_configuracion_tecnoempleo", return_value={
+                "query": "soporte IT", "province": "Madrid", "professionalSkill": "Soporte Técnico",
+                "maxResults": 10, "includeDetails": True, "descriptionMaxLength": 3000,
+            }),
+            patch("scripts.fuentes.adaptador_tecnoempleo.ejecutar_actor_tecnoempleo", side_effect=ApifyRunError("Permisos insuficientes (HTTP 403).")),
+        ):
+            with self.assertRaisesRegex(ErrorAdaptadorFuente, "Permisos insuficientes"):
+                AdaptadorTecnoempleo().ejecutar(ContextoFuente(confirm_run=True))
+
+    def test_orquestador_ejecuta_tecnoempleo_seleccionado_sin_activar_infojobs(self) -> None:
+        ejecucion = {
+            "run_id": "run-tecno-mock", "status": "SUCCEEDED",
+            "records": self.cargar_fixture(),
+        }
+        with (
+            patch("scripts.fuentes.adaptador_tecnoempleo.cargar_configuracion_tecnoempleo", return_value={
+                "query": "soporte IT", "province": "Madrid", "professionalSkill": "Soporte Técnico",
+                "maxResults": 10, "includeDetails": True, "descriptionMaxLength": 3000,
+            }),
+            patch("scripts.fuentes.adaptador_tecnoempleo.ejecutar_actor_tecnoempleo", return_value=ejecucion),
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar_infojobs,
+        ):
+            resultado = orquestar_fuentes(
+                ("tecnoempleo",), ContextoFuente(confirm_run=True)
+            )
+        self.assertEqual([fuente.fuente_id for fuente in resultado.fuentes], ["tecnoempleo"])
+        self.assertEqual(len(resultado.ofertas), 1)
+        ejecutar_infojobs.assert_not_called()
+
+    def test_orquestador_rechaza_tecnoempleo_sin_confirmacion(self) -> None:
+        with patch("scripts.fuentes.adaptador_tecnoempleo.ejecutar_actor_tecnoempleo") as ejecutar:
+            with self.assertRaisesRegex(ValueError, "--confirm-run"):
+                orquestar_fuentes(("tecnoempleo",), ContextoFuente())
+        ejecutar.assert_not_called()
 
 
 if __name__ == "__main__":
