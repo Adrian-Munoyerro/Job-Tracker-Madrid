@@ -8,11 +8,13 @@ from unittest.mock import Mock, patch
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.formatting.rule import FormulaRule
+from openpyxl.styles import Font
 from openpyxl.worksheet.datavalidation import DataValidation
 from openpyxl.worksheet.table import Table
 
 from scripts.exportar_excel import (
     ExportacionExcelError,
+    _instantanea_hoja,
     exportar_ofertas_excel,
 )
 import scripts.exportar_excel as exportador_excel
@@ -105,6 +107,63 @@ class ExportarOfertasExcelTests(unittest.TestCase):
     @staticmethod
     def _hash(ruta: Path) -> str:
         return hashlib.sha256(ruta.read_bytes()).hexdigest()
+
+    def test_snapshot_ignora_ids_de_estilo_distintos_tras_guardar_y_reabrir(self) -> None:
+        hojas = []
+        identificadores = []
+        for cantidad_estilos_previos in (1, 3):
+            ruta = self.directorio / f"estilos_{cantidad_estilos_previos}.xlsx"
+            libro = Workbook()
+            hoja = libro.active
+            celda = hoja["A1"]
+            celda.value = "valor ficticio"
+            for indice in range(cantidad_estilos_previos):
+                celda.font = Font(name=f"Estilo auxiliar {indice}", italic=True)
+                _ = celda.style_id
+            celda.font = Font(name="Estilo compartido", bold=True, color="123456")
+            identificadores.append(celda.style_id)
+            libro.save(ruta)
+            libro.close()
+
+            libro_reabierto = load_workbook(ruta, data_only=False)
+            self.addCleanup(libro_reabierto.close)
+            hojas.append(libro_reabierto.active)
+
+        self.assertNotEqual(identificadores[0], identificadores[1])
+        self.assertEqual(_instantanea_hoja(hojas[0]), _instantanea_hoja(hojas[1]))
+
+    def test_snapshot_detecta_cambio_real_de_estilo(self) -> None:
+        libro = load_workbook(self.original, data_only=False)
+        self.addCleanup(libro.close)
+        hoja = libro["Resumen"]
+        antes = _instantanea_hoja(hoja)
+        hoja["A1"].font = Font(bold=True, color="FF0000")
+        despues = _instantanea_hoja(hoja)
+        self.assertNotEqual(antes, despues)
+
+    def test_snapshot_normaliza_precision_decimal_de_altura_de_fila(self) -> None:
+        libro = Workbook()
+        self.addCleanup(libro.close)
+        hoja = libro.active
+        hoja.row_dimensions[2].height = 27.950000762939453
+        antes = _instantanea_hoja(hoja)
+
+        hoja.row_dimensions[2].height = 27.95000076293945
+        despues = _instantanea_hoja(hoja)
+
+        self.assertEqual(antes, despues)
+
+    def test_snapshot_detecta_cambio_real_de_altura_de_fila(self) -> None:
+        libro = Workbook()
+        self.addCleanup(libro.close)
+        hoja = libro.active
+        hoja.row_dimensions[2].height = 27.95
+        antes = _instantanea_hoja(hoja)
+
+        hoja.row_dimensions[2].height = 30.0
+        despues = _instantanea_hoja(hoja)
+
+        self.assertNotEqual(antes, despues)
 
     def test_crea_hoja_tabla_y_mapea_clasificacion(self) -> None:
         hash_original = self._hash(self.original)

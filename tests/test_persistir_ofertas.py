@@ -60,6 +60,14 @@ class PersistirOfertasTests(unittest.TestCase):
         self.assertEqual(almacen["schema_version"], 1)
         self.assertEqual(len(almacen["offers"]), 1)
         registro = almacen["offers"][0]
+        self.assertEqual(
+            resultado["nuevas_ofertas_con_metadatos"][0]["first_seen_at"],
+            registro["first_seen_at"],
+        )
+        self.assertEqual(
+            resultado["nuevas_ofertas_con_metadatos"][0]["last_seen_at"],
+            registro["last_seen_at"],
+        )
         self.assertEqual(registro["offer"]["description"], "Soporte a usuarios")
         self.assertEqual(registro["offer"]["metadata"], {"categoria": "IT"})
         self.assertEqual(registro["first_seen_at"], registro["last_seen_at"])
@@ -98,6 +106,14 @@ class PersistirOfertasTests(unittest.TestCase):
         self.assertEqual(resultado["ofertas_actualizadas"], [oferta])
         self.assertEqual(registro["first_seen_at"], "2026-11-17T10:00:00+00:00")
         self.assertEqual(registro["last_seen_at"], "2026-11-17T11:00:00+00:00")
+        self.assertEqual(
+            resultado["ofertas_actualizadas_con_metadatos"][0]["first_seen_at"],
+            "2026-11-17T10:00:00+00:00",
+        )
+        self.assertEqual(
+            resultado["ofertas_actualizadas_con_metadatos"][0]["last_seen_at"],
+            "2026-11-17T11:00:00+00:00",
+        )
         self.assertEqual(len(registro["detecciones"]), 1)
         self.assertEqual(registro["detecciones"][0]["detected_at"], "2026-11-17T11:00:00+00:00")
 

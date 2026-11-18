@@ -14,6 +14,7 @@ from scripts.main import main
 from scripts.ejecutar_infojobs import MAX_ITEMS, RUN_INPUT
 from scripts.fuentes.apify import ApifyRunError
 from scripts.fuentes.infojobs import InfoJobsDataError, normalizar_ofertas_infojobs
+from scripts.exportar_excel import ExportacionExcelError
 from scripts.persistir_ofertas import PersistenciaError
 
 
@@ -101,9 +102,16 @@ class MainPersistenciaTests(unittest.TestCase):
         }
 
     def estado_persistencia(self, nuevas: list[dict[str, object]]) -> dict[str, object]:
+        momento = "2026-11-18T10:00:00+00:00"
+        nuevas_con_metadatos = [
+            {**oferta, "first_seen_at": momento, "last_seen_at": momento}
+            for oferta in nuevas
+        ]
         return {
             "nuevas_ofertas": nuevas,
             "ofertas_actualizadas": [],
+            "nuevas_ofertas_con_metadatos": nuevas_con_metadatos,
+            "ofertas_actualizadas_con_metadatos": [],
             "total_almacenado": len(nuevas),
             "posibles_duplicados": [],
             "ruta_almacenamiento": self.ruta_almacenamiento,
@@ -129,6 +137,146 @@ class MainPersistenciaTests(unittest.TestCase):
         self.assertEqual(codigo, 0, errores)
         self.assertIn("Ofertas importadas: 1", salida)
         self.assertNotIn("Fuente: Apify", salida)
+
+    def test_sin_argumentos_excel_no_invoca_el_exportador(self) -> None:
+        self.escribir_json(self.ruta_ofertas, [oferta()])
+        self.escribir_json(self.ruta_configuracion, configuracion())
+        with (
+            patch("scripts.persistir_ofertas._RAIZ_PROYECTO", self.directorio),
+            patch("scripts.main.exportar_ofertas_excel") as exportador,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            codigo = main(
+                ["--ofertas", str(self.ruta_ofertas), "--configuracion", str(self.ruta_configuracion)],
+                ruta_almacenamiento=self.ruta_almacenamiento,
+            )
+        self.assertEqual(codigo, 0)
+        exportador.assert_not_called()
+
+    def test_argumentos_excel_incompletos_se_rechazan_antes_del_procesamiento(self) -> None:
+        for argumento, ruta in (
+            ("--excel-original", self.directorio / "original.xlsx"),
+            ("--excel-salida", self.directorio / "salida.xlsx"),
+        ):
+            with self.subTest(argumento=argumento):
+                errores = StringIO()
+                with (
+                    patch("scripts.main.cargar_ofertas") as cargar,
+                    patch("scripts.main.ejecutar_actor_infojobs") as ejecutar,
+                    patch("scripts.main.persistir_ofertas") as persistir,
+                    redirect_stderr(errores),
+                ):
+                    codigo = main([argumento, str(ruta)])
+                self.assertEqual(codigo, 2)
+                self.assertIn("deben proporcionarse juntos", errores.getvalue())
+                cargar.assert_not_called()
+                ejecutar.assert_not_called()
+                persistir.assert_not_called()
+
+    def test_exportacion_recibe_nuevas_actualizadas_y_todas_las_categorias(self) -> None:
+        nueva = oferta(url="https://example.com/new")
+        nueva_con_fechas = {
+            **nueva,
+            "first_seen_at": "2026-11-18T10:00:00+00:00",
+            "last_seen_at": "2026-11-18T10:00:00+00:00",
+        }
+        actualizada = oferta(
+            titulo="IT Support",
+            url="https://example.com/updated",
+            source_id="2",
+        )
+        actualizada_con_fechas = {
+            **actualizada,
+            "first_seen_at": "2026-11-10T10:00:00+00:00",
+            "last_seen_at": "2026-11-18T10:00:00+00:00",
+        }
+        estado = self.estado_persistencia([nueva])
+        estado.update(
+            {
+                "ofertas_actualizadas": [actualizada],
+                "ofertas_actualizadas_con_metadatos": [actualizada_con_fechas],
+                "total_almacenado": 2,
+            }
+        )
+        resultado_consola = {"relevantes": [], "pendientes_revision": [], "descartadas": []}
+        resultado_excel = {
+            "relevantes": [{"oferta": nueva_con_fechas, "puntuacion": 5, "motivos": ["nueva"]}],
+            "pendientes_revision": [
+                {"oferta": actualizada_con_fechas, "puntuacion": 2, "motivos": ["revisar"]}
+            ],
+            "descartadas": [],
+        }
+        original = self.directorio / "original.xlsx"
+        salida_excel = self.directorio / "salida.xlsx"
+        self.escribir_json(self.ruta_ofertas, [nueva])
+        self.escribir_json(self.ruta_configuracion, configuracion())
+
+        with (
+            patch("scripts.persistir_ofertas._RAIZ_PROYECTO", self.directorio),
+            patch("scripts.main.persistir_ofertas", return_value=estado),
+            patch(
+                "scripts.main.filtrar_ofertas",
+                side_effect=(resultado_consola, resultado_excel),
+            ) as filtrar,
+            patch("scripts.main.exportar_ofertas_excel", return_value={
+                "ruta_salida": salida_excel,
+                "nuevas": 1,
+                "actualizadas": 1,
+                "total_exportadas": 2,
+            }) as exportador,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            codigo = main(
+                [
+                    "--ofertas", str(self.ruta_ofertas),
+                    "--configuracion", str(self.ruta_configuracion),
+                    "--excel-original", str(original),
+                    "--excel-salida", str(salida_excel),
+                ],
+                ruta_almacenamiento=self.ruta_almacenamiento,
+            )
+
+        self.assertEqual(codigo, 0)
+        self.assertEqual(filtrar.call_count, 2)
+        self.assertEqual(filtrar.call_args_list[0].args[0], [nueva])
+        self.assertEqual(
+            filtrar.call_args_list[1].args[0],
+            [nueva_con_fechas, actualizada_con_fechas],
+        )
+        self.assertEqual(set(exportador.call_args.args[2]), {
+            "relevantes", "pendientes_revision", "descartadas"
+        })
+        self.assertEqual(exportador.call_args.args[2], resultado_excel)
+        self.assertEqual(exportador.call_args.args[0], original)
+        self.assertEqual(exportador.call_args.args[1], salida_excel)
+
+    def test_error_excel_informa_que_json_ya_se_persistio(self) -> None:
+        nueva = oferta()
+        estado = self.estado_persistencia([nueva])
+        self.escribir_json(self.ruta_ofertas, [nueva])
+        self.escribir_json(self.ruta_configuracion, configuracion())
+        salida, errores = StringIO(), StringIO()
+        with (
+            patch("scripts.main.persistir_ofertas", return_value=estado) as persistir,
+            patch("scripts.main.exportar_ofertas_excel", side_effect=ExportacionExcelError("fallo de prueba")),
+            redirect_stdout(salida),
+            redirect_stderr(errores),
+        ):
+            codigo = main(
+                [
+                    "--ofertas", str(self.ruta_ofertas),
+                    "--configuracion", str(self.ruta_configuracion),
+                    "--excel-original", str(self.directorio / "original.xlsx"),
+                    "--excel-salida", str(self.directorio / "salida.xlsx"),
+                ],
+                ruta_almacenamiento=self.ruta_almacenamiento,
+            )
+        self.assertEqual(codigo, 1)
+        persistir.assert_called_once()
+        self.assertIn("ya se guardaron en el almacenamiento JSON", errores.getvalue())
+        self.assertIn("fallo de prueba", errores.getvalue())
 
     def test_primera_ejecucion_persiste_tambien_oferta_irrelevante(self) -> None:
         ofertas = [

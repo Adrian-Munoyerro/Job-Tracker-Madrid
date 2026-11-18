@@ -247,6 +247,27 @@ def persistir_ofertas(
         if indice_canonico < len(registros_anteriores):
             ofertas_actualizadas_por_posicion.setdefault(posicion, deepcopy(oferta))
 
+    def oferta_con_fechas_persistencia(
+        oferta: dict[str, Any], posicion: int
+    ) -> dict[str, Any]:
+        """Añade first/last seen autoritativos sin alterar la oferta original."""
+        resultado = deepcopy(oferta)
+        registro = nuevos_registros[posicion]
+        resultado["first_seen_at"] = registro["first_seen_at"]
+        resultado["last_seen_at"] = registro["last_seen_at"]
+        return resultado
+
+    nuevas_ofertas_con_metadatos = [
+        oferta_con_fechas_persistencia(
+            ofertas_combinadas[indice], posicion_por_indice[indice]
+        )
+        for indice in indices_nuevas
+    ]
+    ofertas_actualizadas_con_metadatos = [
+        oferta_con_fechas_persistencia(oferta, posicion)
+        for posicion, oferta in ofertas_actualizadas_por_posicion.items()
+    ]
+
     nuevo_almacenamiento = {
         "schema_version": _SCHEMA_VERSION,
         "updated_at": momento,
@@ -260,6 +281,9 @@ def persistir_ofertas(
         "actualizadas": len(ofertas_actualizadas_por_posicion),
         "nuevas_ofertas": nuevas_ofertas,
         "ofertas_actualizadas": list(ofertas_actualizadas_por_posicion.values()),
+        # Contratos aditivos para consumidores que necesitan fechas de detección.
+        "nuevas_ofertas_con_metadatos": nuevas_ofertas_con_metadatos,
+        "ofertas_actualizadas_con_metadatos": ofertas_actualizadas_con_metadatos,
         "total_almacenado": len(nuevos_registros),
         "posibles_duplicados": posibles,
         "ruta": ruta_almacenamiento,

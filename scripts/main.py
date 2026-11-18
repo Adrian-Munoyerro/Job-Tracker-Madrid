@@ -14,6 +14,7 @@ from scripts.persistir_ofertas import PersistenciaError, persistir_ofertas
 from scripts.ejecutar_infojobs import MAX_ITEMS, RUN_INPUT
 from scripts.fuentes.apify import ApifyConfigurationError, ApifyRunError, ejecutar_actor_infojobs
 from scripts.fuentes.infojobs import InfoJobsDataError, normalizar_ofertas_infojobs
+from scripts.exportar_excel import ExportacionExcelError, exportar_ofertas_excel
 
 
 def _ruta_ofertas_predeterminada() -> Path:
@@ -56,11 +57,28 @@ def main(
         "--confirm-run", action="store_true",
         help="confirma el inicio de una ejecución del Actor de InfoJobs.",
     )
+    parser.add_argument(
+        "--excel-original",
+        type=Path,
+        help="Libro Excel original que se copiará como base de la exportación.",
+    )
+    parser.add_argument(
+        "--excel-salida",
+        type=Path,
+        help="Ruta del libro de salida; debe ser distinta del original.",
+    )
     argumentos = parser.parse_args(argv)
 
     salida = sys.stdout
     errores = sys.stderr
     ruta_ofertas = argumentos.ofertas or _ruta_ofertas_predeterminada()
+
+    if (argumentos.excel_original is None) != (argumentos.excel_salida is None):
+        print(
+            "Error de uso: --excel-original y --excel-salida deben proporcionarse juntos.",
+            file=errores,
+        )
+        return 2
 
     if argumentos.source == "apify-infojobs" and not argumentos.confirm_run:
         print(
@@ -116,6 +134,31 @@ def main(
 
         resultados = filtrar_ofertas(nuevas, configuracion)
         mostrar_resultados(resultados)
+        if argumentos.excel_original is not None and argumentos.excel_salida is not None:
+            ofertas_para_excel = (
+                estado["nuevas_ofertas_con_metadatos"]
+                + estado["ofertas_actualizadas_con_metadatos"]
+            )
+            resultados_excel = filtrar_ofertas(ofertas_para_excel, configuracion)
+            resumen_excel = exportar_ofertas_excel(
+                argumentos.excel_original,
+                argumentos.excel_salida,
+                resultados_excel,
+            )
+            print(f"Excel exportado: {resumen_excel['ruta_salida']}", file=salida)
+            print(
+                f"Filas Excel nuevas: {resumen_excel['nuevas']}; "
+                f"actualizadas: {resumen_excel['actualizadas']}; "
+                f"total: {resumen_excel['total_exportadas']}",
+                file=salida,
+            )
+    except ExportacionExcelError as error:
+        print(
+            "Error al exportar Excel; las ofertas ya se guardaron en el almacenamiento JSON: "
+            f"{error}",
+            file=errores,
+        )
+        return 1
     except (FileNotFoundError, OSError, ErrorDatosOfertas, ConfiguracionError,
             PersistenciaError, ApifyConfigurationError, ApifyRunError,
             InfoJobsDataError, ValueError) as error:

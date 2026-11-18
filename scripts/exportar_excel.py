@@ -292,13 +292,24 @@ def _tabla_hoja(hoja: Any) -> Table:
 
 
 def _instantanea_hoja(hoja: Any) -> tuple[Any, ...]:
+    """Devuelve una vista estructural sin depender de IDs internos de estilos."""
+
+    def atributos_estilo(celda: Any) -> tuple[Any, ...]:
+        # Las copias de los modelos públicos contienen los valores reales del
+        # estilo (fuente, relleno, bordes, alineación y protección). Los style_id
+        # son posiciones de una tabla interna de openpyxl y pueden variar.
+        return tuple(
+            copy(getattr(celda, atributo))
+            for atributo in ("font", "fill", "border", "alignment", "protection")
+        )
+
     celdas = tuple(
         sorted(
             (
                 celda.coordinate,
                 celda.value,
                 celda.data_type,
-                celda.style_id,
+                atributos_estilo(celda),
                 celda.number_format,
                 celda.hyperlink.target if celda.hyperlink else None,
             )
@@ -330,7 +341,18 @@ def _instantanea_hoja(hoja: Any) -> tuple[Any, ...]:
             for tabla in hoja.tables.values()
         )
     )
-    filas_ocultas = tuple(sorted((indice, dimension.hidden, dimension.height) for indice, dimension in hoja.row_dimensions.items()))
+    filas_ocultas = tuple(
+        sorted(
+            (
+                indice,
+                dimension.hidden,
+                round(dimension.height, 6)
+                if isinstance(dimension.height, float)
+                else dimension.height,
+            )
+            for indice, dimension in hoja.row_dimensions.items()
+        )
+    )
     columnas_ocultas = tuple(sorted((clave, dimension.hidden, dimension.width) for clave, dimension in hoja.column_dimensions.items()))
     return (
         celdas,

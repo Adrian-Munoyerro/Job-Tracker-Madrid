@@ -1,12 +1,12 @@
 # Estado del proyecto — Job-Tracker-Madrid
 
-Actualizado el 17 de noviembre de 2026. Este documento refleja el código y las comprobaciones locales; no acredita disponibilidad externa de Apify.
+Actualizado el 18 de noviembre de 2026. Este documento refleja el código y las comprobaciones locales; no acredita disponibilidad externa de Apify.
 
 ## Objetivo y entorno
 
 Herramienta Python modular para detectar, normalizar, filtrar, deduplicar y organizar ofertas de empleo, manteniendo separadas las ofertas detectadas y las candidaturas enviadas. Entorno local: Windows, VS Code, Python 3.14 y `.venv/`.
 
-Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openpyxl==3.1.5`. Excel todavía no está integrado en el flujo principal.
+Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openpyxl==3.1.5`. La exportación Excel ya se puede solicitar desde el flujo principal.
 
 ## Arquitectura y funciones implementadas
 
@@ -18,7 +18,10 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/deduplicar_ofertas.py`: identifica duplicados confirmados y posibles sin fusionar estos últimos.
 - `scripts/persistir_ofertas.py`: mantiene historial, fechas y procedencias en JSON con backup y escritura atómica.
 - `scripts/filtrar_ofertas.py`: puntúa preferencias y aplica límites de experiencia y fecha publicada. Presenta `relevantes`, `descartadas` y `pendientes_revision`.
-- `scripts/main.py`: usa JSON por defecto o Apify InfoJobs; persiste las ofertas antes de filtrar las nuevas.
+- `scripts/main.py`: usa JSON por defecto o Apify InfoJobs; persiste las ofertas antes de filtrar las nuevas. La exportación Excel es opcional y recibe nuevas más actualizadas.
+- `scripts/exportar_excel.py`: exporta las categorías del filtrador a una hoja separada, conserva anotaciones personales y trabaja sobre una salida distinta del original con verificación, backup y reemplazo atómico.
+
+Para que Excel reciba las fechas de detección autoritativas, `persistir_ofertas()` conserva sus claves de retorno actuales y añade `nuevas_ofertas_con_metadatos` y `ofertas_actualizadas_con_metadatos`, con `first_seen_at` y `last_seen_at`.
 
 La antigüedad se calcula exclusivamente desde `published`, interpretando ISO 8601 con zona horaria y convirtiendo a UTC. `updated` no interviene. El límite `max_publication_age_days` descarta publicaciones que exceden el umbral. Un valor `null` desactiva ese descarte, pero una fecha ausente, inválida o sin zona permanece en revisión porque no puede verificarse como reciente. Las ofertas antiguas y pendientes se persisten antes de clasificarse.
 
@@ -32,6 +35,16 @@ JSON, fuente predeterminada:
 .\.venv\Scripts\python.exe -m scripts.main
 .\.venv\Scripts\python.exe -m scripts.main --ofertas ruta\ofertas.json --configuracion ruta\config.json
 ```
+
+Excel se activa solo al proporcionar juntas las rutas del libro original y del archivo de salida:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.main `
+  --excel-original "C:\ruta\libro_original.xlsx" `
+  --excel-salida "salida\Seguimiento.xlsx"
+```
+
+Los argumentos se pueden combinar con `--source apify-infojobs --confirm-run`. El original no se modifica; una salida existente recibe backup antes de actualizarse. La integración se probó con libros ficticios temporales, no con el Excel personal.
 
 Apify requiere confirmación explícita y la búsqueda está limitada a cinco resultados:
 
@@ -57,7 +70,7 @@ Ejecutar desde PowerShell:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Última suite completa antes de estos cambios: 135 pruebas. Los resultados de la suite posterior se comunicarán al completar esta revisión.
+Última suite completa: 162 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Incluye la integración opcional del exportador mediante mocks; no se ejecutó Apify.
 
 Último commit observado antes de la integración del orquestador: `852dc03 feat: add configurable experience filtering`. Los cambios actuales no se han confirmado. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
 
@@ -65,7 +78,7 @@ Ejecutar desde PowerShell:
 
 1. Validar una extracción real solo con confirmación explícita y revisar sus resultados.
 2. Probar deduplicación entre ejecuciones y fuentes con almacenamiento temporal.
-3. Integrar Excel con backup, preservación de hojas, formatos, fórmulas y validaciones.
+3. Si se desea validar con un libro real, hacerlo posteriormente sobre una copia de trabajo indicada por el usuario; esta implementación se verificó solo con libros ficticios y temporales.
 4. Añadir otros portales mediante adaptadores independientes y fuentes autorizadas.
 5. Evaluar automatización e interfaz web futura.
 6. Completar documentación de instalación y preparar publicación segura en GitHub.
