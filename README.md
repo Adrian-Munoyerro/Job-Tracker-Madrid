@@ -107,6 +107,34 @@ Para usar InfoJobs mediante Apify, la ejecución requiere confirmación explíci
 La persistencia JSON se completa antes de exportar. Si falla la exportación, el programa informa
 del error y conserva los datos ya persistidos. La carpeta `salida/` está excluida de Git.
 
+## Interfaz web
+
+La aplicación NiceGUI consulta el almacenamiento persistente y utiliza el servicio común
+`scripts.servicios.busqueda.ejecutar_busqueda()` para iniciar búsquedas. Dashboard y Ofertas
+muestran las ofertas guardadas y su clasificación según la configuración vigente. Fuentes muestra
+los adaptadores realmente registrados; se seleccionan de forma independiente y solo se ejecutan
+los marcados. La búsqueda se ejecuta en un hilo de I/O para mantener la interfaz disponible.
+
+InfoJobs mediante Apify puede generar costes. Al seleccionarlo, la interfaz requiere confirmación
+explícita en un diálogo que informa del uso externo y de los posibles cargos. Cancelar no llama a
+ninguna fuente. JSON local no requiere esa confirmación. La interfaz no modifica Excel salvo que
+se conecten expresamente las rutas Excel al servicio; esta página no ofrece esa opción.
+
+El modo normal no usa estadísticas ficticias. Si el almacenamiento aún no tiene ofertas, se muestra
+un estado vacío. La vista de muestra solo aparece al elegir **Vista demo** (`/demo`) desde el
+dashboard.
+
+La aplicación escucha únicamente en `http://127.0.0.1:8080`, sin recarga automática:
+
+```powershell
+.\.venv\Scripts\python.exe app.py
+```
+
+`scripts/consultar_ofertas.py` lee el esquema persistente sin modificarlo. El historial distingue
+las ejecuciones de la sesión actual de las detecciones conservadas en el archivo. El almacenamiento
+actual no registra ejecuciones completas entre reinicios ni ejecuciones sin ofertas; por eso no se
+presentan las detecciones como ejecuciones históricas. `requirements.txt` fija NiceGUI 4.0.0.
+
 ## Privacidad y seguridad
 
 - Las credenciales se almacenarán localmente mediante variables de entorno.

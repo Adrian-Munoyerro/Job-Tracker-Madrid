@@ -24,6 +24,9 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/filtrar_ofertas.py`: puntúa preferencias y aplica límites de experiencia y fecha publicada. Presenta `relevantes`, `descartadas` y `pendientes_revision`.
 - `scripts/servicios/busqueda.py`: servicio independiente de CLI/UI que acepta fuentes, confirmación y rutas, reutiliza registro, orquestador, configuración, persistencia, filtro y exportador, y devuelve un `ResultadoBusqueda` estructurado. Sus dependencias se pueden sustituir en pruebas. No imprime ni llama a `sys.exit`.
 - `scripts/main.py`: interfaz CLI ligera sobre el servicio. Mantiene JSON por defecto, `--fuentes`, los alias `--source`, `--confirm-run`, `--ofertas`, `--configuracion`, `--almacenamiento` y exportación Excel opcional. Presenta los resultados y conserva los códigos de salida previos.
+- `scripts/consultar_ofertas.py`: consultas de solo lectura del almacenamiento persistente; devuelve ofertas con `first_seen_at`, `last_seen_at` y procedencias, y detecciones ordenadas por fecha. No escribe ni cambia el esquema.
+- `scripts/fuentes/registro.py`: cada fuente registrada incluye una descripci?n adem?s de sus pol?ticas de confirmaci?n/coste.
+- `app.py` y `scripts/web/`: interfaz NiceGUI 4.0.0 conectada al dashboard persistente y a `ejecutar_busqueda()`. Fuentes se seleccionan individualmente; InfoJobs requiere confirmaci?n expl?cita de servicio externo y posibles costes. La b?squeda usa `run.io_bound`, deshabilita el bot?n y bloquea ejecuciones concurrentes. Dashboard y Ofertas clasifican los registros guardados con los filtros actuales. La vista demo solo se abre expresamente en `/demo`. Escucha en `127.0.0.1:8080`, sin recarga autom?tica.
 - `scripts/exportar_excel.py`: exporta las categorías del filtrador a una hoja separada, conserva anotaciones personales y trabaja sobre una salida distinta del original con verificación, backup y reemplazo atómico.
 
 Para que Excel reciba las fechas de detección autoritativas, `persistir_ofertas()` conserva sus claves de retorno actuales y añade `nuevas_ofertas_con_metadatos` y `ofertas_actualizadas_con_metadatos`, con `first_seen_at` y `last_seen_at`.
@@ -40,6 +43,14 @@ JSON, fuente predeterminada:
 ..\.venv\Scripts\python.exe -m scripts.main
 ..\.venv\Scripts\python.exe -m scripts.main --ofertas ruta\ofertas.json --configuracion ruta\config.json
 ```
+
+Maqueta web local (solo datos de demostración):
+
+```powershell
+.\.venv\Scripts\python.exe app.py
+```
+
+NiceGUI se configura para `http://127.0.0.1:8080`, con `reload=False`. La p?gina Fuentes solo muestra adaptadores registrados y toda b?squeda pasa por `ejecutar_busqueda()`. Las ejecuciones y resultados individuales se mantienen en memoria durante la sesi?n; el almacenamiento actual conserva detecciones por oferta, pero no ejecuciones vac?as/fallidas ni un historial completo tras reiniciar.
 
 Selección multi-fuente (actualmente están implementadas JSON e InfoJobs):
 
@@ -89,7 +100,7 @@ Ejecutar desde PowerShell:
 ..\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Última suite completa: 193 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
+Última suite completa: 200 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
 
 Último commit observado antes de la integración del orquestador: `852dc03 feat: add configurable experience filtering`. Los cambios actuales no se han confirmado. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
 

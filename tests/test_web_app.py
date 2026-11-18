@@ -1,0 +1,199 @@
+"""Pruebas de la capa web sin levantar NiceGUI ni contactar fuentes externas."""
+
+import asyncio
+from contextlib import redirect_stdout
+import io
+from pathlib import Path
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
+
+from scripts.web import app as web_app
+from scripts.web.demo_data import obtener_datos_demo
+
+
+def resultado_busqueda(estado="exito", *, imported=None, error=None, fuentes=None, run_id=None):
+    return SimpleNamespace(
+        estado=estado,
+        codigo_salida=0 if estado == "exito" else 1,
+        error=error,
+        ofertas_importadas=imported or [],
+        nuevas_ofertas=[{"title": "nueva"}],
+        ofertas_actualizadas=[],
+        resultados_fuentes=fuentes or [],
+        metadatos_ejecucion={"infojobs": {"run_id": run_id}} if run_id else {},
+    )
+
+
+class WebDataTests(unittest.TestCase):
+    def test_demo_requiere_una_opcion_explicita_y_es_identificable(self):
+        modelo = web_app.construir_modelo_dashboard(demo=True)
+        self.assertTrue(modelo["is_demo"])
+        self.assertIn("ficticios", modelo["notice"])
+
+    def test_dashboard_real_usa_datos_consultados_y_clasificacion_actual(self):
+        ofertas = [{"title": "Helpdesk", "company": "Empresa", "location": "Madrid", "source": "json"}]
+        clasificacion = {
+            "relevantes": [{"oferta": ofertas[0], "puntuacion": 5, "motivos": []}],
+            "pendientes_revision": [],
+            "descartadas": [],
+        }
+        with (
+            patch.object(web_app, "consultar_ofertas", return_value=ofertas),
+            patch.object(web_app, "cargar_configuracion", return_value={}),
+            patch.object(web_app, "filtrar_ofertas", return_value=clasificacion),
+        ):
+            modelo = web_app.construir_modelo_dashboard()
+        metricas = {item["label"]: item["value"] for item in modelo["metrics"]}
+        self.assertEqual(metricas["Ofertas detectadas"], "1")
+        self.assertEqual(metricas["Ofertas relevantes"], "1")
+        self.assertEqual(modelo["offers"][0]["score"], 5)
+        self.assertFalse(modelo["is_demo"])
+
+    def test_dashboard_vacio_no_inventa_estadisticas(self):
+        with patch.object(web_app, "consultar_ofertas", return_value=[]):
+            modelo = web_app.construir_modelo_dashboard()
+        metricas = {item["label"]: item["value"] for item in modelo["metrics"]}
+        self.assertEqual(metricas["Ofertas detectadas"], "0")
+        self.assertEqual(metricas["Ofertas relevantes"], "0")
+        self.assertEqual(modelo["offers"], [])
+        self.assertEqual(modelo["runs"], [])
+
+    def test_fuentes_visibles_salen_del_registro_real_y_marcan_coste(self):
+        fuentes = web_app.obtener_fuentes_disponibles()
+        por_id = {fuente.fuente_id: fuente for fuente in fuentes}
+        self.assertEqual(set(por_id), set(web_app.REGISTRO_FUENTES.ids))
+        self.assertFalse(por_id["json"].puede_tener_coste)
+        self.assertTrue(por_id["infojobs"].puede_tener_coste)
+        self.assertTrue(all(fuente.descripcion for fuente in fuentes))
+        self.assertLessEqual(len(fuentes), 5)
+
+    def test_navegacion_incluye_las_secciones_funcionales(self):
+        self.assertEqual(
+            [(item["key"], item["path"]) for item in web_app.NAVIGATION],
+            [("dashboard", "/"), ("ofertas", "/ofertas"), ("fuentes", "/fuentes"), ("historial", "/historial")],
+        )
+
+    def test_registro_de_paginas_no_inicia_servidor(self):
+        rutas = {}
+
+        def registrar(ruta, **kwargs):
+            def decorador(funcion):
+                rutas[ruta] = funcion
+                return funcion
+            return decorador
+
+        with (
+            patch.object(web_app.ui, "page", side_effect=registrar),
+            patch.object(web_app.ui, "add_head_html"),
+            patch.object(web_app.ui, "run") as iniciar,
+        ):
+            web_app.build_ui()
+        self.assertEqual(set(rutas), {"/", "/demo", "/ofertas", "/fuentes", "/historial"})
+        iniciar.assert_not_called()
+
+
+class WebSearchTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        with web_app._HISTORIAL_LOCK:
+            web_app._HISTORIAL_SESION.clear()
+
+    async def _inline_io(self, callback):
+        return callback()
+
+    async def test_fuente_json_seleccionada_lanza_servicio_sin_confirmacion(self):
+        runner = Mock(return_value=resultado_busqueda(imported=[{"title": "x"}]))
+        response = await web_app.ejecutar_busqueda_desde_ui(
+            ["json"], confirm_run=False, runner=runner, io_bound=self._inline_io
+        )
+        self.assertEqual(response["estado"], "exito")
+        runner.assert_called_once()
+        argumentos = runner.call_args.kwargs
+        self.assertEqual(argumentos["fuentes"], ("json",))
+        self.assertFalse(argumentos["confirm_run"])
+
+    async def test_sin_fuentes_seleccionadas_no_llama_al_servicio(self):
+        runner = Mock()
+        response = await web_app.ejecutar_busqueda_desde_ui(
+            [], confirm_run=False, runner=runner, io_bound=self._inline_io
+        )
+        self.assertEqual(response["estado"], "error")
+        runner.assert_not_called()
+
+    async def test_infojobs_sin_confirmacion_no_llama_al_servicio(self):
+        runner = Mock()
+        response = await web_app.ejecutar_busqueda_desde_ui(
+            ["infojobs"], confirm_run=False, runner=runner, io_bound=self._inline_io
+        )
+        self.assertEqual(response["estado"], "cancelada")
+        runner.assert_not_called()
+
+    async def test_infojobs_confirmado_se_pasa_al_servicio(self):
+        runner = Mock(return_value=resultado_busqueda("exito", run_id="run-test"))
+        response = await web_app.ejecutar_busqueda_desde_ui(
+            ["infojobs"], confirm_run=True, runner=runner, io_bound=self._inline_io
+        )
+        self.assertEqual(response["estado"], "exito")
+        self.assertEqual(runner.call_args.kwargs["fuentes"], ("infojobs",))
+        self.assertTrue(runner.call_args.kwargs["confirm_run"])
+
+    async def test_informa_resultado_parcial_y_fallo_completo(self):
+        parcial = await web_app.ejecutar_busqueda_desde_ui(
+            ["json"], confirm_run=False,
+            runner=Mock(return_value=resultado_busqueda("parcial", error="una fuente falló")),
+            io_bound=self._inline_io,
+        )
+        completo = await web_app.ejecutar_busqueda_desde_ui(
+            ["json"], confirm_run=False,
+            runner=Mock(return_value=resultado_busqueda("error", error="fallo total")),
+            io_bound=self._inline_io,
+        )
+        self.assertEqual(parcial["estado"], "parcial")
+        self.assertEqual(completo["estado"], "error")
+
+    async def test_tras_busqueda_el_dashboard_vuelve_a_consultar_el_almacen(self):
+        oferta = {"title": "Puesto actualizado", "company": "Empresa", "location": "Madrid"}
+        resultado = await web_app.ejecutar_busqueda_desde_ui(
+            ["json"], confirm_run=False,
+            runner=Mock(return_value=resultado_busqueda(imported=[oferta])),
+            io_bound=self._inline_io,
+        )
+        self.assertEqual(resultado["estado"], "exito")
+        clasificacion = {
+            "relevantes": [{"oferta": oferta, "puntuacion": 4, "motivos": []}],
+            "pendientes_revision": [], "descartadas": [],
+        }
+        with (
+            patch.object(web_app, "consultar_ofertas", return_value=[oferta]),
+            patch.object(web_app, "cargar_configuracion", return_value={}),
+            patch.object(web_app, "filtrar_ofertas", return_value=clasificacion),
+        ):
+            modelo = web_app.construir_modelo_dashboard()
+        self.assertEqual(modelo["offers"][0]["title"], "Puesto actualizado")
+        self.assertEqual(modelo["metrics"][0]["value"], "1")
+
+    async def test_una_busqueda_concurrente_se_rechaza(self):
+        runner = Mock()
+        web_app._BUSQUEDA_LOCK.acquire()
+        try:
+            response = await web_app.ejecutar_busqueda_desde_ui(
+                ["json"], confirm_run=False, runner=runner, io_bound=self._inline_io
+            )
+        finally:
+            web_app._BUSQUEDA_LOCK.release()
+        self.assertEqual(response["estado"], "ocupada")
+        runner.assert_not_called()
+
+    async def test_busqueda_no_imprime_en_consola(self):
+        runner = Mock(return_value=resultado_busqueda())
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            await web_app.ejecutar_busqueda_desde_ui(
+                ["json"], confirm_run=False, runner=runner, io_bound=self._inline_io
+            )
+        self.assertEqual(buffer.getvalue(), "")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -22,6 +22,7 @@ class DefinicionFuente:
     fuente_id: str
     nombre: str
     crear_adaptador: Callable[[], AdaptadorFuente]
+    descripcion: str = ""
     requiere_confirmacion: bool = False
     puede_tener_coste: bool = False
 
@@ -100,11 +101,13 @@ def _crear_registro_predeterminado() -> RegistroFuentes:
                 fuente_id="json",
                 nombre="JSON local",
                 crear_adaptador=crear_adaptador_json,
+                descripcion="Importa ofertas desde un archivo JSON local.",
             ),
             DefinicionFuente(
                 fuente_id="infojobs",
                 nombre="InfoJobs mediante Apify",
                 crear_adaptador=crear_adaptador_infojobs,
+                descripcion="Busca ofertas en InfoJobs mediante un Actor de Apify; el servicio externo puede generar costes.",
                 requiere_confirmacion=True,
                 puede_tener_coste=True,
             ),

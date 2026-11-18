@@ -1,0 +1,544 @@
+"""Interfaz NiceGUI conectada al servicio de búsqueda y a consultas de lectura."""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+from functools import partial
+import threading
+from typing import Any, Callable, Mapping, Sequence
+
+from nicegui import run, ui
+
+from scripts.cargar_configuracion import ConfiguracionError, cargar_configuracion
+from scripts.consultar_ofertas import ConsultaOfertasError, consultar_detecciones, consultar_ofertas
+from scripts.filtrar_ofertas import filtrar_ofertas
+from scripts.fuentes.registro import REGISTRO_FUENTES, DefinicionFuente
+from scripts.servicios.busqueda import ResultadoBusqueda, ejecutar_busqueda
+from scripts.web.demo_data import obtener_datos_demo
+
+
+APP_TITLE = "Job-Tracker-Madrid · Local Job Intelligence"
+APP_HOST = "127.0.0.1"
+APP_PORT = 8080
+NAVIGATION = (
+    {"label": "Dashboard", "path": "/", "marker": "01", "key": "dashboard"},
+    {"label": "Ofertas", "path": "/ofertas", "marker": "02", "key": "ofertas"},
+    {"label": "Fuentes", "path": "/fuentes", "marker": "03", "key": "fuentes"},
+    {"label": "Historial", "path": "/historial", "marker": "04", "key": "historial"},
+)
+
+_BUSQUEDA_LOCK = threading.Lock()
+_HISTORIAL_SESION: list[dict[str, Any]] = []
+_HISTORIAL_LOCK = threading.Lock()
+MAX_FUENTES_VISIBLES = 5
+
+_CSS = """
+<style>
+:root { color-scheme:dark; --navy:#0B1220; --panel:#101C30; --line:rgba(156,180,214,.13); --muted:#8ea0bb; --text:#e9f0fa; }
+html,body,#app,.q-page { min-height:100%; background:var(--navy)!important; color:var(--text)!important; }
+body { font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; }
+.app-frame { width:100%; min-height:100vh; display:flex; background:var(--navy); }
+.sidebar { width:238px; min-width:238px; min-height:100vh; padding:26px 17px; background:#101C30; border-right:1px solid var(--line); display:flex; flex-direction:column; }
+.brand { display:flex; align-items:center; gap:12px; padding:2px 8px 30px; }
+.brand-mark { width:39px; height:39px; display:grid; place-items:center; border-radius:13px; background:linear-gradient(145deg,#3489f7,#36d7df); color:#06111f; font-weight:900; }
+.brand-name { font-size:14px; font-weight:750; }.brand-sub { font-size:10px; color:#8295b1; margin-top:4px; letter-spacing:.11em; }
+.nav-caption { color:#637590; font-size:10px; font-weight:700; letter-spacing:.15em; padding:0 11px 10px; }
+.nav-list { display:flex; flex-direction:column; gap:5px; }.nav-link { color:#9aabc3!important; border-radius:10px; padding:10px 11px; font-size:13px; text-decoration:none!important; }
+.nav-link.active { background:rgba(70,126,224,.15); color:#eaf2ff!important; box-shadow:inset 2px 0 #58a3ff; }
+.sidebar-foot { margin-top:auto; border-top:1px solid var(--line); padding:16px 9px 0; color:#7587a1; font-size:11px; }
+.main-area { min-width:0; flex:1; padding:31px clamp(18px,4vw,58px) 42px; }.content-width { max-width:1450px; margin:0 auto; width:100%; }
+.topline { display:flex; justify-content:space-between; align-items:center; gap:16px; margin-bottom:28px; }.eyebrow { color:#8093af; font-size:11px; letter-spacing:.14em; }
+.mode-pill { display:inline-flex; gap:8px; padding:7px 11px; border:1px solid rgba(56,217,230,.25); border-radius:99px; background:rgba(56,217,230,.08); color:#74e5ec; font-size:11px; }
+.page-heading { margin:0; font-size:clamp(25px,3vw,34px); line-height:1.15; letter-spacing:-.04em; font-weight:730; }.page-subtitle { color:var(--muted); font-size:13px; margin-top:9px; }
+.notice { border:1px solid rgba(91,140,255,.2); background:rgba(40,80,145,.12); color:#a9bad2; border-radius:12px; padding:12px 15px; font-size:12px; line-height:1.5; margin-bottom:18px; }
+.kpi-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:13px; margin-bottom:20px; }.kpi-card,.panel,.source-card { background:linear-gradient(145deg,rgba(18,31,52,.96),rgba(15,27,46,.96)); border:1px solid var(--line); border-radius:15px; }
+.kpi-card { padding:17px 18px; min-height:112px; }.kpi-label { color:#9aabc2; font-size:11px; }.kpi-value { font-size:29px; font-weight:740; margin-top:12px; }.kpi-detail { color:#7487a2; font-size:10px; margin-top:6px; }
+.dashboard-grid { display:grid; grid-template-columns:minmax(0,1.65fr) minmax(280px,.85fr); gap:16px; align-items:start; }.panel { padding:19px; min-width:0; }.panel-head { display:flex; align-items:flex-start; justify-content:space-between; gap:12px; margin-bottom:15px; }
+.section-title { font-size:14px; font-weight:680; color:#e3ebf7; }.section-subtitle { color:#8092ac; font-size:11px; margin-top:5px; }.table-wrap { overflow-x:auto; max-width:100%; }
+.q-table__container { background:transparent!important; box-shadow:none!important; border:1px solid var(--line); border-radius:11px; max-width:100%; }
+.q-table { background:transparent!important; color:#dce6f4!important; min-width:900px; }.q-table thead tr { color:#8093ae; font-size:10px; text-transform:uppercase; letter-spacing:.08em; }
+.q-table tbody td { border-color:rgba(156,180,214,.08)!important; font-size:11px; white-space:normal!important; overflow-wrap:anywhere; max-width:260px; }
+.source-list { display:flex; flex-direction:column; gap:10px; }.source-row,.activity-row { display:flex; justify-content:space-between; align-items:center; gap:12px; padding:11px; border:1px solid rgba(156,180,214,.09); border-radius:11px; }
+.source-name,.activity-name { font-size:12px; font-weight:640; color:#e2eaf6; }.source-kind,.activity-meta { color:#7588a3; font-size:10px; margin-top:4px; }.state-label { font-size:9px; border:1px solid rgba(56,217,230,.2); color:#79d8dc; padding:5px 8px; border-radius:99px; white-space:nowrap; }
+.activity-list { display:flex; flex-direction:column; gap:8px; }.activity-count { color:#9cb4d5; font-size:10px; white-space:nowrap; }.score { color:#79e0d9; background:rgba(56,217,230,.09); border-radius:7px; padding:4px 7px; font-size:10px; font-weight:700; }
+.source-card { padding:16px; }.empty-state { border:1px dashed rgba(156,180,214,.2); border-radius:12px; color:#8798b0; padding:22px; text-align:center; font-size:12px; }
+.footer-note { color:#667994; font-size:10px; margin-top:20px; }.construction-card { max-width:700px; padding:25px; margin-top:22px; background:#101c30; border:1px solid var(--line); border-radius:14px; }
+@media(max-width:950px){.kpi-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-grid{grid-template-columns:1fr}}
+@media(max-width:650px){.app-frame{display:block}.sidebar{width:100%;min-width:0;min-height:0;padding:14px 15px 10px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:0 3px 13px}.sidebar-foot,.nav-caption{display:none}.nav-list{flex-direction:row;overflow-x:auto;gap:4px}.nav-link{flex:0 0 auto;padding:8px 9px;font-size:11px}.main-area{padding:22px 14px 30px}.topline{margin-bottom:22px}.panel{padding:14px}.kpi-card{padding:13px}.kpi-value{font-size:25px}}
+</style>
+"""
+
+
+def obtener_fuentes_disponibles() -> list[DefinicionFuente]:
+    """Devuelve únicamente las fuentes implementadas en el registro real."""
+    if len(REGISTRO_FUENTES.ids) > MAX_FUENTES_VISIBLES:
+        return [REGISTRO_FUENTES.obtener(fuente_id) for fuente_id in REGISTRO_FUENTES.ids[:MAX_FUENTES_VISIBLES]]
+    return [REGISTRO_FUENTES.obtener(fuente_id) for fuente_id in REGISTRO_FUENTES.ids]
+
+
+def construir_modelo_dashboard(
+    ofertas: list[dict[str, Any]] | None = None,
+    *,
+    demo: bool = False,
+) -> dict[str, Any]:
+    """Prepara datos reales consultando el almacén o datos demo bajo petición."""
+    if demo:
+        contenido = obtener_datos_demo()
+        contenido["sources"] = [
+            {"name": fuente.nombre, "kind": "Puede generar costes" if fuente.puede_tener_coste else "Sin coste de ejecución", "description": fuente.descripcion, "state": "Implementada"}
+            for fuente in obtener_fuentes_disponibles()
+        ]
+        return contenido
+
+    lista_ofertas = ofertas if ofertas is not None else consultar_ofertas()
+    configuracion = cargar_configuracion() if lista_ofertas else None
+    clasificacion = (
+        filtrar_ofertas(lista_ofertas, configuracion)
+        if configuracion is not None and lista_ofertas
+        else {"relevantes": [], "pendientes_revision": [], "descartadas": []}
+    )
+    filas: list[dict[str, Any]] = []
+    for categoria in ("relevantes", "pendientes_revision", "descartadas"):
+        for registro in clasificacion[categoria]:
+            oferta = registro["oferta"]
+            filas.append({
+                "id": str(oferta.get("source_id") or oferta.get("url") or len(filas)),
+                "title": oferta.get("title") or "(sin título)",
+                "company": oferta.get("company") or "(sin empresa)",
+                "location": oferta.get("location") or "(sin ubicación)",
+                "modality": oferta.get("modality") or "No indicada",
+                "source": oferta.get("source") or "No indicada",
+                "score": registro["puntuacion"],
+                "category": categoria,
+                "_seen": str(oferta.get("last_seen_at") or ""),
+            })
+    filas.sort(key=lambda fila: fila["_seen"], reverse=True)
+    for fila in filas:
+        fila.pop("_seen", None)
+    fuentes = [
+        {
+            "name": fuente.nombre,
+            "kind": "Puede generar costes" if fuente.puede_tener_coste else "Sin coste de ejecución",
+            "description": fuente.descripcion,
+            "state": "Implementada",
+        }
+        for fuente in obtener_fuentes_disponibles()
+    ]
+    with _HISTORIAL_LOCK:
+        ejecuciones = [dict(registro) for registro in _HISTORIAL_SESION[-5:]][::-1]
+    metrics = [
+        {"label": "Ofertas detectadas", "value": str(len(lista_ofertas)), "detail": "en almacenamiento", "tone": "blue"},
+        {"label": "Ofertas relevantes", "value": str(len(clasificacion["relevantes"])), "detail": "según filtros actuales", "tone": "cyan"},
+        {"label": "Pendientes de revisión", "value": str(len(clasificacion["pendientes_revision"])), "detail": "según filtros actuales", "tone": "amber"},
+        {"label": "Fuentes registradas", "value": str(len(fuentes)), "detail": "adaptadores implementados", "tone": "violet"},
+    ]
+    return {
+        "is_demo": False,
+        "notice": "Datos leídos del almacenamiento local. La clasificación usa la configuración actual.",
+        "metrics": metrics,
+        "offers": filas[:10],
+        "sources": fuentes,
+        "runs": ejecuciones,
+        "pending_count": len(clasificacion["pendientes_revision"]),
+    }
+
+
+async def ejecutar_busqueda_desde_ui(
+    fuentes: Sequence[str],
+    *,
+    confirm_run: bool,
+    runner: Callable[..., ResultadoBusqueda] | None = None,
+    io_bound: Callable[..., Any] | None = None,
+    on_progress: Callable[[str, Mapping[str, Any]], None] | None = None,
+) -> dict[str, Any]:
+    """Lanza el servicio en un hilo de I/O y evita búsquedas concurrentes."""
+    ids = tuple(fuentes)
+    if not ids:
+        return {"estado": "error", "mensaje": "Selecciona al menos una fuente."}
+    try:
+        definiciones = REGISTRO_FUENTES.validar_seleccion(ids)
+    except (TypeError, ValueError) as error:
+        return {"estado": "error", "mensaje": str(error)}
+    requiere_confirmacion = any(
+        fuente.requiere_confirmacion or fuente.puede_tener_coste
+        for fuente in definiciones
+    )
+    if requiere_confirmacion and not confirm_run:
+        return {
+            "estado": "cancelada",
+            "mensaje": "La fuente externa requiere confirmación explícita.",
+        }
+    if not _BUSQUEDA_LOCK.acquire(blocking=False):
+        return {"estado": "ocupada", "mensaje": "Ya hay una búsqueda en curso."}
+
+    funcion = runner or ejecutar_busqueda
+    ejecutar_io = io_bound or run.io_bound
+    try:
+        resultado = await ejecutar_io(
+            partial(
+                funcion,
+                fuentes=ids,
+                confirm_run=confirm_run,
+                notificar_ejecucion=on_progress,
+            )
+        )
+        resumen = {
+            "estado": resultado.estado,
+            "mensaje": resultado.error,
+            "resultado": resultado,
+        }
+        with _HISTORIAL_LOCK:
+            _HISTORIAL_SESION.append({
+                "source": ", ".join(ids),
+                "state": resultado.estado,
+                "count": len(resultado.ofertas_importadas),
+                "duration": sum(item.duracion_segundos for item in resultado.resultados_fuentes),
+                "run_id": next(iter(resultado.metadatos_ejecucion.values()), {}).get("run_id"),
+                "when": datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M %Z"),
+                "error": resultado.error,
+                "sources": [
+                    {
+                        "name": item.nombre,
+                        "state": item.estado,
+                        "count": item.cantidad,
+                        "duration": item.duracion_segundos,
+                        "error": item.error,
+                    }
+                    for item in resultado.resultados_fuentes
+                ],
+            })
+        return resumen
+    except Exception:
+        return {"estado": "error", "mensaje": "Error inesperado al ejecutar la búsqueda."}
+    finally:
+        _BUSQUEDA_LOCK.release()
+
+
+def _sidebar(active_key: str) -> None:
+    with ui.element("aside").classes("sidebar"):
+        with ui.row().classes("brand"):
+            ui.label("JT").classes("brand-mark")
+            with ui.column().classes("gap-0"):
+                ui.label("Job-Tracker-Madrid").classes("brand-name")
+                ui.label("LOCAL JOB INTELLIGENCE").classes("brand-sub")
+        ui.label("WORKSPACE").classes("nav-caption")
+        with ui.column().classes("nav-list"):
+            for item in NAVIGATION:
+                classes = "nav-link active" if item["key"] == active_key else "nav-link"
+                ui.link(f"{item['marker']}   {item['label']}", item["path"]).classes(classes)
+        with ui.column().classes("sidebar-foot"):
+            ui.label("Entorno local · solo fuentes seleccionadas")
+
+
+def _page_frame(
+    active_key: str,
+    heading: str,
+    subtitle: str,
+    content_builder: Callable[[], None],
+    *,
+    demo: bool = False,
+) -> None:
+    ui.add_head_html(_CSS)
+    with ui.element("div").classes("app-frame"):
+        _sidebar(active_key)
+        with ui.element("main").classes("main-area"):
+            with ui.column().classes("content-width"):
+                with ui.row().classes("topline"):
+                    ui.label("JOB SEARCH WORKSPACE").classes("eyebrow")
+                    with ui.row().classes("mode-pill"):
+                        ui.label("MODO DEMOSTRACIÓN" if demo else "DATOS LOCALES")
+                with ui.row().classes("items-end justify-between w-full flex-wrap gap-4"):
+                    with ui.column().classes("gap-0"):
+                        ui.label(heading).classes("page-heading")
+                        ui.label(subtitle).classes("page-subtitle")
+                    if active_key == "dashboard" and not demo:
+                        ui.button("Vista demo", on_click=lambda: ui.navigate.to("/demo")).props("outline color=blue-4 no-caps")
+                    if active_key == "dashboard":
+                        ui.button("Configurar fuentes", on_click=lambda: ui.navigate.to("/fuentes")).props("color=blue-5 no-caps")
+                content_builder()
+
+
+def _columnas_ofertas() -> list[dict[str, Any]]:
+    return [
+        {"name": "title", "label": "Puesto", "field": "title", "align": "left", "sortable": True},
+        {"name": "company", "label": "Empresa", "field": "company", "align": "left", "sortable": True},
+        {"name": "location", "label": "Ubicación", "field": "location", "align": "left"},
+        {"name": "modality", "label": "Modalidad", "field": "modality", "align": "left"},
+        {"name": "source", "label": "Fuente", "field": "source", "align": "left"},
+        {"name": "score", "label": "Puntuación", "field": "score", "align": "right", "sortable": True},
+    ]
+
+
+def _mostrar_tabla(ofertas: list[dict[str, Any]]) -> None:
+    if not ofertas:
+        ui.label("Todavía no hay ofertas en el almacenamiento persistente.").classes("empty-state w-full")
+        return
+    with ui.element("div").classes("table-wrap w-full"):
+        ui.table(columns=_columnas_ofertas(), rows=ofertas, row_key="id", pagination=10).props("dense wrap-cells").classes("w-full")
+
+
+def _render_dashboard(*, demo: bool = False) -> None:
+    if demo:
+        modelo = construir_modelo_dashboard(demo=True)
+    else:
+        try:
+            modelo = construir_modelo_dashboard()
+        except (ConsultaOfertasError, ConfiguracionError, ValueError):
+            modelo = {
+                "is_demo": False,
+                "notice": "No se pudo consultar el almacenamiento o aplicar la configuración actual.",
+                "metrics": [], "offers": [], "sources": [], "runs": [],
+            }
+    if not demo:
+        ui.label(modelo["notice"]).classes("notice")
+    else:
+        ui.label(modelo["notice"]).classes("notice")
+    with ui.element("div").classes("kpi-grid"):
+        for metric in modelo["metrics"]:
+            with ui.element("div").classes("kpi-card"):
+                ui.label(metric["label"]).classes("kpi-label")
+                ui.label(metric["value"]).classes("kpi-value")
+                ui.label(metric["detail"]).classes("kpi-detail")
+    with ui.element("div").classes("dashboard-grid"):
+        with ui.element("section").classes("panel"):
+            with ui.row().classes("panel-head"):
+                with ui.column().classes("gap-0"):
+                    ui.label("Ofertas recientes").classes("section-title")
+                    ui.label("Puntuación calculada con los filtros actuales" if not demo else "Muestra ficticia, solo demostrativa").classes("section-subtitle")
+                ui.link("Ver ofertas →", "/ofertas").classes("quiet-link")
+            _mostrar_tabla(modelo["offers"])
+        with ui.column().classes("gap-4 w-full"):
+            with ui.element("section").classes("panel"):
+                with ui.row().classes("panel-head"):
+                    ui.label("Fuentes implementadas").classes("section-title")
+                    ui.link("Configurar →", "/fuentes").classes("quiet-link")
+                with ui.column().classes("source-list"):
+                    for source in modelo["sources"]:
+                        with ui.row().classes("source-row w-full"):
+                            with ui.column().classes("gap-0"):
+                                ui.label(source["name"]).classes("source-name")
+                                ui.label(source.get("description") or source["kind"]).classes("source-kind")
+                            ui.label(source["state"]).classes("state-label")
+            with ui.element("section").classes("panel"):
+                ui.label("Últimas ejecuciones de esta sesión").classes("section-title")
+                ejecuciones = modelo["runs"]
+                if not ejecuciones:
+                    ui.label("No hay ejecuciones registradas en esta sesión.").classes("empty-state mt-3")
+                else:
+                    with ui.column().classes("activity-list mt-3"):
+                        for ejecucion in ejecuciones:
+                            with ui.row().classes("activity-row w-full"):
+                                with ui.column().classes("gap-0"):
+                                    ui.label(ejecucion["source"]).classes("activity-name")
+                                    ui.label(f"{ejecucion.get('when', 'Esta sesión')} · {ejecucion['state']} · {ejecucion['duration']:.1f} s").classes("activity-meta")
+                                if ejecucion.get("error"):
+                                    ui.label(ejecucion["error"]).classes("text-orange-3 text-caption")
+                                for fuente_resultado in ejecucion.get("sources", []):
+                                    estado_fuente = (
+                                        f"{fuente_resultado['name']}: {fuente_resultado['state']} · "
+                                        f"{fuente_resultado['count']} ofertas · {fuente_resultado['duration']:.1f} s"
+                                    )
+                                    if fuente_resultado.get("error"):
+                                        estado_fuente += f" · {fuente_resultado['error']}"
+                                    ui.label(estado_fuente).classes("activity-meta")
+                                ui.label(f"{ejecucion['count']} ofertas").classes("activity-count")
+    ui.label("Las cifras proceden del almacenamiento local; no se simulan búsquedas.").classes("footer-note")
+
+
+def _render_fuentes() -> None:
+    fuentes = obtener_fuentes_disponibles()
+    checkboxes: dict[str, Any] = {}
+    estados: dict[str, Any] = {}
+    for fuente in fuentes:
+        with ui.element("section").classes("source-card w-full mb-3"):
+            with ui.row().classes("items-center justify-between w-full flex-wrap"):
+                with ui.column().classes("gap-0"):
+                    ui.label(fuente.nombre).classes("source-name")
+                    coste = "Puede generar costes externos" if fuente.puede_tener_coste else "No genera costes externos"
+                    ui.label(f"ID: {fuente.fuente_id} · {coste}").classes("source-kind")
+                checkboxes[fuente.fuente_id] = ui.checkbox("Seleccionar", value=False)
+            ui.label(fuente.descripcion or "Adaptador implementado y disponible en el registro.").classes("section-subtitle")
+            estados[fuente.fuente_id] = ui.label("No seleccionada").classes("state-label mt-2")
+
+    progress = ui.spinner(size="lg", color="cyan")
+    progress.set_visibility(False)
+    estado_general = ui.label("").classes("notice mt-4")
+    resultados_fuentes = ui.column().classes("w-full gap-2")
+    boton = ui.button("Iniciar búsqueda", color="blue-5").props("no-caps")
+    with ui.dialog() as dialog, ui.card().classes("bg-slate-900 text-white"):
+        ui.label("Confirmación de servicio externo").classes("text-lg font-semibold")
+        ui.label(
+            "InfoJobs se ejecuta mediante Apify, un servicio externo que puede generar costes. "
+            "La búsqueda solo comenzará si confirmas ahora."
+        ).classes("text-sm text-slate-300")
+        with ui.row().classes("justify-end w-full"):
+            ui.button("Cancelar", on_click=lambda: dialog.submit(False)).props("flat no-caps")
+            ui.button("Confirmar y ejecutar", on_click=lambda: dialog.submit(True)).props("color=blue-5 no-caps")
+
+    async def iniciar() -> None:
+        seleccion = [fuente_id for fuente_id, checkbox in checkboxes.items() if checkbox.value]
+        if not seleccion:
+            ui.notify("Selecciona al menos una fuente.", type="warning")
+            return
+        definiciones = [REGISTRO_FUENTES.obtener(fuente_id) for fuente_id in seleccion]
+        requiere_confirmacion = any(
+            fuente.requiere_confirmacion or fuente.puede_tener_coste
+            for fuente in definiciones
+        )
+        confirmada = False
+        if requiere_confirmacion:
+            confirmada = bool(await dialog)
+            if not confirmada:
+                ui.notify("Búsqueda cancelada; no se llamó a ninguna fuente.", type="info")
+                return
+
+        boton.disable()
+        progress.set_visibility(True)
+        estado_general.set_text(f"Ejecutando fuentes seleccionadas: {', '.join(seleccion)}")
+        resultados_fuentes.clear()
+        for fuente_id in seleccion:
+            estados[fuente_id].set_text("Seleccionada · esperando resultado")
+        loop = asyncio.get_running_loop()
+
+        def notificar(fuente_id: str, metadatos: Mapping[str, Any]) -> None:
+            run_id = metadatos.get("run_id")
+            loop.call_soon_threadsafe(
+                estados[fuente_id].set_text,
+                f"Extracción terminada · Run {run_id} · procesamiento pendiente" if run_id else "Extracción terminada · procesamiento pendiente",
+            )
+
+        try:
+            respuesta = await ejecutar_busqueda_desde_ui(
+                seleccion,
+                confirm_run=confirmada,
+                on_progress=notificar,
+            )
+            resultado = respuesta.get("resultado")
+            if resultado is None:
+                estado_general.set_text(respuesta.get("mensaje", "La búsqueda no se ejecutó."))
+                ui.notify(respuesta.get("mensaje", "No se pudo iniciar la búsqueda."), type="negative")
+                return
+            estado_general.set_text(
+                f"Búsqueda {resultado.estado}. Nuevas: {len(resultado.nuevas_ofertas)} · "
+                f"Actualizadas: {len(resultado.ofertas_actualizadas)}"
+            )
+            with resultados_fuentes:
+                for fuente in resultado.resultados_fuentes:
+                    detalle = f"{fuente.estado} · {fuente.cantidad} ofertas · {fuente.duracion_segundos:.1f} s"
+                    if fuente.error:
+                        detalle += f" · {fuente.error}"
+                    ui.label(f"{fuente.nombre}: {detalle}").classes("notice")
+                    estados[fuente.fuente_id].set_text(fuente.estado)
+            if resultado.error:
+                ui.notify(resultado.error, type="negative")
+            elif resultado.estado == "parcial":
+                ui.notify("Búsqueda parcial: algunas fuentes fallaron; se conservaron los resultados válidos.", type="warning")
+                ui.navigate.to("/")
+            else:
+                ui.notify("Búsqueda terminada. El dashboard consultará el almacenamiento actualizado.", type="positive")
+                ui.navigate.to("/")
+        finally:
+            progress.set_visibility(False)
+            boton.enable()
+
+    boton.on_click(iniciar)
+
+
+def _render_ofertas() -> None:
+    try:
+        ofertas = consultar_ofertas()
+        if ofertas:
+            config = cargar_configuracion()
+            clasificacion = filtrar_ofertas(ofertas, config)
+            filas = []
+            for categoria in ("relevantes", "pendientes_revision", "descartadas"):
+                for fila in clasificacion[categoria]:
+                    oferta = fila["oferta"]
+                    filas.append({
+                        "id": str(oferta.get("source_id") or oferta.get("url") or len(filas)),
+                        "title": oferta.get("title") or "(sin título)",
+                        "company": oferta.get("company") or "(sin empresa)",
+                        "location": oferta.get("location") or "(sin ubicación)",
+                        "modality": oferta.get("modality") or "No indicada",
+                        "source": oferta.get("source") or "No indicada",
+                        "score": fila["puntuacion"],
+                    })
+            _mostrar_tabla(filas)
+            ui.label("Puntuación calculada con la configuración actual.").classes("footer-note")
+        else:
+            _mostrar_tabla([])
+    except (ConsultaOfertasError, ConfiguracionError, ValueError) as error:
+        ui.label(f"No se pudieron cargar las ofertas: {error}").classes("notice")
+
+
+def _render_historial() -> None:
+    with _HISTORIAL_LOCK:
+        ejecuciones = [dict(item) for item in _HISTORIAL_SESION[-20:]][::-1]
+    ui.label("Las ejecuciones completas se mantienen en memoria durante esta sesión.").classes("notice")
+    if ejecuciones:
+        ui.label("Ejecuciones de esta sesión").classes("section-title")
+        with ui.column().classes("activity-list mt-3 mb-5"):
+            for item in ejecuciones:
+                run_id = f" · Run ID {item['run_id']}" if item.get("run_id") else ""
+                with ui.row().classes("activity-row w-full"):
+                    with ui.column().classes("gap-0"):
+                        ui.label(item["source"]).classes("activity-name")
+                        ui.label(f"{item.get('when', 'Esta sesión')} · {item['state']} · {item['duration']:.1f} s{run_id}").classes("activity-meta")
+                        for fuente_resultado in item.get("sources", []):
+                            detalle_fuente = (
+                                f"{fuente_resultado['name']}: {fuente_resultado['state']} · "
+                                f"{fuente_resultado['count']} ofertas · {fuente_resultado['duration']:.1f} s"
+                            )
+                            if fuente_resultado.get("error"):
+                                detalle_fuente += f" · {fuente_resultado['error']}"
+                            ui.label(detalle_fuente).classes("activity-meta")
+                    ui.label(f"{item['count']} ofertas").classes("activity-count")
+    else:
+        ui.label("No hay ejecuciones en esta sesión.").classes("empty-state w-full mb-5")
+    ui.label("Detecciones conservadas en almacenamiento").classes("section-title")
+    try:
+        detecciones = consultar_detecciones()
+    except ConsultaOfertasError as error:
+        ui.label(f"No se pudo leer el historial de detecciones: {error}").classes("notice")
+        return
+    if not detecciones:
+        ui.label("Todavía no hay detecciones almacenadas.").classes("empty-state w-full mt-3")
+        return
+    with ui.column().classes("activity-list mt-3"):
+        for deteccion in detecciones[:30]:
+            with ui.row().classes("activity-row w-full"):
+                with ui.column().classes("gap-0"):
+                    ui.label(f"{deteccion.get('source') or 'Fuente desconocida'} · {deteccion.get('title') or 'Oferta'}").classes("activity-name")
+                    ui.label(str(deteccion.get("detected_at") or "Fecha no indicada")).classes("activity-meta")
+
+
+def build_ui() -> None:
+    """Registra las páginas sin iniciar el servidor."""
+    @ui.page("/", title=APP_TITLE)
+    def dashboard_page() -> None:
+        _page_frame("dashboard", "Local Job Intelligence", "Ofertas persistidas y fuentes seleccionables.", _render_dashboard)
+
+    @ui.page("/demo", title=f"Demostración · {APP_TITLE}")
+    def demo_page() -> None:
+        _page_frame("dashboard", "Local Job Intelligence", "Vista explícita de demostración con datos ficticios.", partial(_render_dashboard, demo=True), demo=True)
+
+    @ui.page("/ofertas", title=f"Ofertas · {APP_TITLE}")
+    def offers_page() -> None:
+        _page_frame("ofertas", "Ofertas", "Clasificación de los registros persistidos con los filtros actuales.", _render_ofertas)
+
+    @ui.page("/fuentes", title=f"Fuentes · {APP_TITLE}")
+    def sources_page() -> None:
+        _page_frame("fuentes", "Fuentes", "Selecciona individualmente los adaptadores implementados.", _render_fuentes)
+
+    @ui.page("/historial", title=f"Historial · {APP_TITLE}")
+    def history_page() -> None:
+        _page_frame("historial", "Historial", "Ejecuciones de esta sesión y detecciones persistidas.", _render_historial)
+
+
+def dashboard_view_model(data: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Compatibilidad de pruebas: valida un modelo explícitamente demo o real."""
+    content = data if data is not None else construir_modelo_dashboard()
+    if "metrics" not in content or "offers" not in content or "sources" not in content or "runs" not in content:
+        raise ValueError("Faltan secciones requeridas en los datos del dashboard.")
+    return content
