@@ -41,6 +41,8 @@ class WebDataTests(unittest.TestCase):
         }
         with (
             patch.object(web_app, "consultar_ofertas", return_value=ofertas),
+            patch.object(web_app, "leer_decisiones", return_value={"schema_version": 1, "decisions": {}}),
+            patch.object(web_app, "consultar_ejecuciones", return_value=[]),
             patch.object(web_app, "cargar_configuracion", return_value={}),
             patch.object(web_app, "filtrar_ofertas", return_value=clasificacion),
         ):
@@ -52,7 +54,11 @@ class WebDataTests(unittest.TestCase):
         self.assertFalse(modelo["is_demo"])
 
     def test_dashboard_vacio_no_inventa_estadisticas(self):
-        with patch.object(web_app, "consultar_ofertas", return_value=[]):
+        with (
+            patch.object(web_app, "consultar_ofertas", return_value=[]),
+            patch.object(web_app, "leer_decisiones", return_value={"schema_version": 1, "decisions": {}}),
+            patch.object(web_app, "consultar_ejecuciones", return_value=[]),
+        ):
             modelo = web_app.construir_modelo_dashboard()
         metricas = {item["label"]: item["value"] for item in modelo["metrics"]}
         self.assertEqual(metricas["Ofertas detectadas"], "0")
@@ -67,6 +73,7 @@ class WebDataTests(unittest.TestCase):
         ]
         with (
             patch.object(web_app, "consultar_ofertas", return_value=ofertas),
+            patch.object(web_app, "consultar_ejecuciones", return_value=[]),
             patch.object(web_app, "leer_decisiones", return_value={"schema_version": 1, "decisions": {
                 "source:portal:1": {"decision": "interesante", "notes": "", "url_key": None},
                 "source:portal:2": {"decision": "descartada", "notes": "", "url_key": None},
@@ -207,6 +214,8 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
         }
         with (
             patch.object(web_app, "consultar_ofertas", return_value=[oferta]),
+            patch.object(web_app, "leer_decisiones", return_value={"schema_version": 1, "decisions": {}}),
+            patch.object(web_app, "consultar_ejecuciones", return_value=[]),
             patch.object(web_app, "cargar_configuracion", return_value={}),
             patch.object(web_app, "filtrar_ofertas", return_value=clasificacion),
         ):
