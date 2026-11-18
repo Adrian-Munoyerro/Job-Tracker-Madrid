@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
+from time import perf_counter
 from typing import Any, Callable, Mapping, Sequence
+from uuid import uuid4
 
 from scripts import importar_ofertas
 from scripts.cargar_configuracion import ConfiguracionError, cargar_configuracion
@@ -13,6 +16,7 @@ from scripts.filtrar_ofertas import filtrar_ofertas
 from scripts.fuentes.contratos import ContextoFuente, ResultadoFuente
 from scripts.fuentes.orquestador import orquestar_fuentes
 from scripts.fuentes.registro import ErrorRegistroFuentes, RegistroFuentes, REGISTRO_FUENTES
+from scripts.historial_ejecuciones import HistorialEjecucionesError, registrar_ejecucion
 from scripts.persistir_ofertas import PersistenciaError, persistir_ofertas
 
 
@@ -28,6 +32,7 @@ class DependenciasBusqueda:
     persistir_ofertas: Callable[..., dict[str, Any]] | None = None
     filtrar_ofertas: Callable[..., dict[str, Any]] | None = None
     exportar_ofertas_excel: Callable[..., dict[str, Any]] | None = None
+    registrar_ejecucion: Callable[..., dict[str, Any]] | None = None
     registro_fuentes: RegistroFuentes | None = None
 
     def __post_init__(self) -> None:
@@ -38,6 +43,7 @@ class DependenciasBusqueda:
         self.persistir_ofertas = self.persistir_ofertas or persistir_ofertas
         self.filtrar_ofertas = self.filtrar_ofertas or filtrar_ofertas
         self.exportar_ofertas_excel = self.exportar_ofertas_excel or exportar_ofertas_excel
+        self.registrar_ejecucion = self.registrar_ejecucion or registrar_ejecucion
         self.registro_fuentes = self.registro_fuentes or REGISTRO_FUENTES
 
 
@@ -60,6 +66,8 @@ class ResultadoBusqueda:
     total_almacenado: int | None = None
     exportacion_excel: dict[str, Any] | None = None
     metadatos_ejecucion: dict[str, dict[str, Any]] = field(default_factory=dict)
+    execution_id: str | None = None
+    error_historial: str | None = None
 
 
 def _ruta_ofertas_predeterminada() -> Path:
@@ -79,6 +87,7 @@ def ejecutar_busqueda(
     ruta_ofertas: str | Path | None = None,
     ruta_excel_original: str | Path | None = None,
     ruta_excel_salida: str | Path | None = None,
+    ruta_historial: str | Path | None = None,
     notificar_ejecucion: NotificadorEjecucion | None = None,
     dependencias: DependenciasBusqueda | None = None,
 ) -> ResultadoBusqueda:
@@ -114,6 +123,62 @@ def ejecutar_busqueda(
             2,
         )
 
+    inicio_utc = datetime.now(timezone.utc)
+    inicio_monotonic = perf_counter()
+    execution_id = str(uuid4())
+
+    def finalizar(resultado: ResultadoBusqueda) -> ResultadoBusqueda:
+        """Registra exactamente una vez el resumen, sin cambiar el resultado de negocio."""
+        terminado_utc = datetime.now(timezone.utc)
+        resultados_fuente = {item.fuente_id: item for item in resultado.resultados_fuentes}
+        resumen_fuentes = []
+        for definicion in definiciones:
+            fuente = resultados_fuente.get(definicion.fuente_id)
+            resumen_fuentes.append({
+                "source_id": definicion.fuente_id,
+                "name": definicion.nombre,
+                "status": "error" if fuente and fuente.estado == "error" else "exito" if fuente else "no_iniciada",
+                "offer_count": fuente.cantidad if fuente else 0,
+                "duration_seconds": fuente.duracion_segundos if fuente else 0.0,
+                "error": fuente.error if fuente else ("La fuente no llegó a iniciarse." if resultado.error else None),
+            })
+        exportacion = None
+        if exportar:
+            if resultado.exportacion_excel is not None:
+                excel_estado = resultado.exportacion_excel.get("estado")
+                exportacion = {
+                    "status": "exito" if excel_estado == "exito" else "error",
+                    "error": resultado.exportacion_excel.get("error"),
+                }
+                for origen, destino in (("nuevas", "new_rows"), ("actualizadas", "updated_rows"), ("total_exportadas", "total_rows")):
+                    cuenta = resultado.exportacion_excel.get(origen)
+                    if type(cuenta) is int and cuenta >= 0:
+                        exportacion[destino] = cuenta
+            else:
+                exportacion = {"status": "no_ejecutada"}
+        registro = {
+            "execution_id": execution_id,
+            "started_at": inicio_utc.isoformat(),
+            "finished_at": terminado_utc.isoformat(),
+            "duration_seconds": max(0.0, perf_counter() - inicio_monotonic),
+            "selected_sources": [fuente.fuente_id for fuente in definiciones],
+            "status": {"exito": "success", "parcial": "partial", "error": "failed"}.get(resultado.estado, "failed"),
+            "offers_obtained": len(resultado.ofertas_importadas),
+            "new_offers": len(resultado.nuevas_ofertas),
+            "updated_offers": len(resultado.ofertas_actualizadas),
+            "confirmed_duplicates": resultado.duplicadas_confirmadas,
+            "possible_duplicate_groups": len(resultado.posibles_duplicados),
+            "source_results": resumen_fuentes,
+            "excel_export": exportacion,
+        }
+        resultado.execution_id = execution_id
+        try:
+            deps.registrar_ejecucion(registro, ruta_historial)
+        except Exception:
+            # Un fallo del historial nunca oculta ni revierte el resultado de búsqueda.
+            resultado.error_historial = "No se pudo registrar esta ejecución en el historial persistente."
+        return resultado
+
     metadatos_ejecucion: dict[str, dict[str, Any]] = {}
 
     def notificar(fuente_id: str, metadatos: Mapping[str, Any]) -> None:
@@ -128,7 +193,11 @@ def ejecutar_busqueda(
     except (ConfiguracionError, FileNotFoundError, OSError, ValueError) as error:
         resultado = _resultado_error(str(error))
         resultado.metadatos_ejecucion = metadatos_ejecucion
-        return resultado
+        return finalizar(resultado)
+    except Exception:
+        resultado = _resultado_error("Error interno al cargar la configuración.")
+        resultado.metadatos_ejecucion = metadatos_ejecucion
+        return finalizar(resultado)
 
     contexto = ContextoFuente(
         ruta_ofertas=Path(ruta_ofertas) if ruta_ofertas is not None else _ruta_ofertas_predeterminada(),
@@ -140,7 +209,11 @@ def ejecutar_busqueda(
     except (ErrorRegistroFuentes, ValueError) as error:
         resultado = _resultado_error(str(error), 2)
         resultado.metadatos_ejecucion = metadatos_ejecucion
-        return resultado
+        return finalizar(resultado)
+    except Exception:
+        resultado = _resultado_error("Error interno al coordinar las fuentes.")
+        resultado.metadatos_ejecucion = metadatos_ejecucion
+        return finalizar(resultado)
 
     resultado = ResultadoBusqueda(
         resultados_fuentes=orquestacion.fuentes,
@@ -154,7 +227,7 @@ def ejecutar_busqueda(
     )
     if not orquestacion.fuentes_exitosas:
         resultado.error = "Todas las fuentes seleccionadas fallaron; no se persistieron ofertas."
-        return resultado
+        return finalizar(resultado)
 
     try:
         estado = deps.persistir_ofertas(orquestacion.ofertas, ruta_almacenamiento)
@@ -189,12 +262,16 @@ def ejecutar_busqueda(
         )
         resultado.exportacion_excel = {"estado": "error", "error": str(error)}
         resultado.estado = "error"
-        return resultado
+        return finalizar(resultado)
     except (PersistenciaError, FileNotFoundError, OSError, ValueError, KeyError, TypeError) as error:
         resultado.error = str(error)
         resultado.estado = "error"
-        return resultado
+        return finalizar(resultado)
+    except Exception:
+        resultado.error = "Error interno al completar el procesamiento de la búsqueda."
+        resultado.estado = "error"
+        return finalizar(resultado)
 
     resultado.estado = "parcial" if resultado.errores_parciales else "exito"
     resultado.codigo_salida = 1 if resultado.errores_parciales else 0
-    return resultado
+    return finalizar(resultado)

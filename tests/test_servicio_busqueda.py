@@ -10,6 +10,11 @@ from unittest.mock import Mock
 
 from scripts.fuentes.contratos import ResultadoFuente
 from scripts.fuentes.registro import DefinicionFuente, RegistroFuentes
+from scripts.historial_ejecuciones import (
+    HistorialEjecucionesError,
+    consultar_ejecuciones,
+    registrar_ejecucion,
+)
 from scripts.servicios.busqueda import DependenciasBusqueda, ejecutar_busqueda
 
 
@@ -64,6 +69,7 @@ class ServicioBusquedaTests(unittest.TestCase):
                 "ruta_salida": "salida.xlsx", "nuevas": 1,
                 "actualizadas": 0, "total_exportadas": 1,
             }),
+            "registrar_ejecucion": Mock(return_value={}),
             "registro_fuentes": RegistroFuentes(fuentes),
         }
         base.update(overrides)
@@ -91,6 +97,7 @@ class ServicioBusquedaTests(unittest.TestCase):
         self.assertEqual(resultado.nuevas_ofertas, [oferta_json])
         self.assertEqual(resultado.ruta_almacenamiento, ruta_storage)
         deps.persistir_ofertas.assert_called_once()
+        deps.registrar_ejecucion.assert_called_once()
 
     def test_varias_fuentes_se_persisten_en_una_sola_llamada(self):
         una, dos = oferta("https://a.example/1", "a", "1"), oferta("https://b.example/2", "b", "2")
@@ -129,6 +136,10 @@ class ServicioBusquedaTests(unittest.TestCase):
         self.assertEqual(len(resultado.resultados_fuentes), 2)
         self.assertEqual(len(resultado.errores_parciales), 1)
         deps.persistir_ofertas.assert_called_once_with([buena], None)
+        deps.registrar_ejecucion.assert_called_once()
+        registro = deps.registrar_ejecucion.call_args.args[0]
+        self.assertEqual(registro["status"], "partial")
+        self.assertEqual(registro["offers_obtained"], 1)
 
     def test_fallo_total_no_persiste(self):
         deps = self.deps([
@@ -138,6 +149,40 @@ class ServicioBusquedaTests(unittest.TestCase):
         self.assertEqual(resultado.estado, "error")
         self.assertIn("Todas las fuentes", resultado.error)
         deps.persistir_ofertas.assert_not_called()
+        deps.registrar_ejecucion.assert_called_once()
+        self.assertEqual(deps.registrar_ejecucion.call_args.args[0]["status"], "failed")
+
+    def test_busqueda_vacia_se_registra_y_no_duplica_persistencia(self):
+        deps = self.deps([
+            DefinicionFuente("json", "JSON", lambda: Adaptador([]))
+        ])
+        resultado = ejecutar_busqueda(fuentes=("json",), dependencias=deps)
+        self.assertEqual(resultado.estado, "exito")
+        self.assertEqual(resultado.ofertas_importadas, [])
+        deps.persistir_ofertas.assert_called_once_with([], None)
+        deps.registrar_ejecucion.assert_called_once()
+        registro = deps.registrar_ejecucion.call_args.args[0]
+        self.assertEqual(registro["offers_obtained"], 0)
+        self.assertEqual(registro["status"], "success")
+
+    def test_cancelacion_previa_no_registra_una_ejecucion(self):
+        deps = self.deps([
+            DefinicionFuente("pago", "Fuente de pago", lambda: Adaptador(), puede_tener_coste=True)
+        ])
+        ejecutar_busqueda(fuentes=("pago",), confirm_run=False, dependencias=deps)
+        deps.registrar_ejecucion.assert_not_called()
+
+    def test_fallo_al_escribir_historial_no_oculta_resultado(self):
+        oferta_ok = oferta()
+        deps = self.deps([
+            DefinicionFuente("json", "JSON", lambda: Adaptador([oferta_ok]))
+        ], registrar_ejecucion=Mock(side_effect=HistorialEjecucionesError("historial corrupto")))
+        resultado = ejecutar_busqueda(fuentes=("json",), dependencias=deps)
+        self.assertEqual(resultado.estado, "exito")
+        self.assertEqual(resultado.nuevas_ofertas, [oferta_ok])
+        self.assertIn("No se pudo registrar", resultado.error_historial)
+        deps.persistir_ofertas.assert_called_once()
+        deps.registrar_ejecucion.assert_called_once()
 
     def test_filtra_nuevas_y_exporta_nuevas_mas_actualizadas(self):
         nueva, actualizada = oferta(source_id="nueva"), oferta("https://b.example", source_id="actualizada")
@@ -167,6 +212,27 @@ class ServicioBusquedaTests(unittest.TestCase):
         deps.exportar_ofertas_excel.assert_called_once()
         self.assertEqual(deps.exportar_ofertas_excel.call_args.args[2]["relevantes"], [nueva])
         self.assertEqual(resultado.exportacion_excel["estado"], "exito")
+        registro = deps.registrar_ejecucion.call_args.args[0]
+        self.assertEqual(registro["excel_export"]["status"], "exito")
+
+    def test_registra_una_sola_vez_en_ruta_temporal_sin_incluir_ofertas(self):
+        oferta_privada = oferta()
+        deps = self.deps([
+            DefinicionFuente("json", "JSON", lambda: Adaptador([oferta_privada]))
+        ], registrar_ejecucion=registrar_ejecucion)
+        with tempfile.TemporaryDirectory() as temporal:
+            ruta = Path(temporal) / "history.json"
+            resultado = ejecutar_busqueda(
+                fuentes=("json",), ruta_historial=ruta, dependencias=deps,
+            )
+            guardadas = consultar_ejecuciones(ruta)
+            contenido = ruta.read_text(encoding="utf-8")
+        self.assertEqual(resultado.estado, "exito")
+        self.assertEqual(len(guardadas), 1)
+        self.assertEqual(guardadas[0]["execution_id"], resultado.execution_id)
+        self.assertEqual(guardadas[0]["source_results"][0]["offer_count"], 1)
+        self.assertNotIn("https://empleo.example/1", contenido)
+        self.assertNotIn('"company"', contenido)
 
 
 if __name__ == "__main__":

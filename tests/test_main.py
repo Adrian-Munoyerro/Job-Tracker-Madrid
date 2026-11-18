@@ -62,6 +62,9 @@ class MainPersistenciaTests(unittest.TestCase):
     def setUp(self) -> None:
         self.temporal = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporal.cleanup)
+        registro = patch("scripts.servicios.busqueda.registrar_ejecucion")
+        self.registrar_historial = registro.start()
+        self.addCleanup(registro.stop)
         self.directorio = Path(self.temporal.name)
         self.ruta_ofertas = self.directorio / "ofertas.json"
         self.ruta_configuracion = self.directorio / "config.json"
@@ -731,6 +734,13 @@ class MainPersistenciaTests(unittest.TestCase):
         self.assertEqual(servicio.call_args.kwargs["ruta_ofertas"], Path("entrada.json"))
         self.assertEqual(servicio.call_args.kwargs["ruta_configuracion"], Path("preferencias.json"))
         self.assertEqual(servicio.call_args.kwargs["ruta_almacenamiento"], Path("historial.json"))
+
+    def test_fallo_del_historial_se_informa_sin_cambiar_el_resultado(self) -> None:
+        self.registrar_historial.side_effect = OSError("detalle interno")
+        codigo, _, errores = self.ejecutar([oferta()])
+        self.assertEqual(codigo, 0)
+        self.assertIn("No se pudo registrar esta ejecución", errores)
+        self.assertNotIn("detalle interno", errores)
 
 
 if __name__ == "__main__":

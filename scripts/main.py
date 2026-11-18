@@ -36,6 +36,8 @@ def _mostrar_estado_ejecucion(fuente_id: str, metadatos: object) -> None:
 
 
 def _mostrar_resultado(resultado: ResultadoBusqueda) -> None:
+    if resultado.error_historial:
+        print(resultado.error_historial, file=sys.stderr)
     for fuente in resultado.resultados_fuentes:
         linea = (
             f"Fuente {fuente.fuente_id}: {fuente.estado}; ofertas={fuente.cantidad}; "

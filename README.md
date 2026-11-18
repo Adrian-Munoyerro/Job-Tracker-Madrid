@@ -130,10 +130,13 @@ La aplicación escucha únicamente en `http://127.0.0.1:8080`, sin recarga autom
 .\.venv\Scripts\python.exe app.py
 ```
 
-`scripts/consultar_ofertas.py` lee el esquema persistente sin modificarlo. El historial distingue
-las ejecuciones de la sesión actual de las detecciones conservadas en el archivo. El almacenamiento
-actual no registra ejecuciones completas entre reinicios ni ejecuciones sin ofertas; por eso no se
-presentan las detecciones como ejecuciones históricas. `requirements.txt` fija NiceGUI 4.0.0.
+`scripts/consultar_ofertas.py` lee el esquema persistente de ofertas sin modificarlo.
+`scripts/historial_ejecuciones.py` guarda cada búsqueda terminada —también las parciales, fallidas
+y las que no obtienen ofertas— en `data/historial_ejecuciones.json`. El panel Historial vuelve a
+consultar ese archivo al abrirse, por lo que conserva las ejecuciones después de reiniciar la app.
+El registro contiene conteos y resultados por fuente, no ofertas completas, notas personales ni
+rutas de archivos. Las escrituras son atómicas; un historial corrupto no se sobrescribe.
+`requirements.txt` fija NiceGUI 4.0.0.
 
 ### Explorador de ofertas
 

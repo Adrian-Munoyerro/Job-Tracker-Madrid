@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timezone
 from functools import partial
 import threading
 from typing import Any, Callable, Mapping, Sequence
@@ -11,7 +10,7 @@ from typing import Any, Callable, Mapping, Sequence
 from nicegui import run, ui
 
 from scripts.cargar_configuracion import ConfiguracionError, cargar_configuracion
-from scripts.consultar_ofertas import ConsultaOfertasError, consultar_detecciones, consultar_ofertas
+from scripts.consultar_ofertas import ConsultaOfertasError, consultar_ofertas
 from scripts.decisiones_ofertas import (
     DecisionesOfertasError,
     buscar_decision,
@@ -20,6 +19,7 @@ from scripts.decisiones_ofertas import (
 )
 from scripts.filtrar_ofertas import filtrar_ofertas
 from scripts.fuentes.registro import REGISTRO_FUENTES, DefinicionFuente
+from scripts.historial_ejecuciones import HistorialEjecucionesError, consultar_ejecuciones
 from scripts.servicios.busqueda import ResultadoBusqueda, ejecutar_busqueda
 from scripts.web.demo_data import obtener_datos_demo
 from scripts.web.explorador_ofertas import (
@@ -43,8 +43,6 @@ NAVIGATION = (
 )
 
 _BUSQUEDA_LOCK = threading.Lock()
-_HISTORIAL_SESION: list[dict[str, Any]] = []
-_HISTORIAL_LOCK = threading.Lock()
 MAX_FUENTES_VISIBLES = 5
 
 _CSS = """
@@ -140,8 +138,27 @@ def construir_modelo_dashboard(
         }
         for fuente in obtener_fuentes_disponibles()
     ]
-    with _HISTORIAL_LOCK:
-        ejecuciones = [dict(registro) for registro in _HISTORIAL_SESION[-5:]][::-1]
+    ejecuciones = construir_modelo_historial()["executions"][:5]
+    ejecuciones_dashboard = [
+        {
+            "source": ", ".join(item["selected_sources"]),
+            "state": item["status"],
+            "count": item["offers_obtained"],
+            "duration": item["duration_seconds"],
+            "when": item["started_at"],
+            "sources": [
+                {
+                    "name": fuente["name"],
+                    "state": fuente["status"],
+                    "count": fuente["offer_count"],
+                    "duration": fuente["duration_seconds"],
+                    "error": fuente["error"],
+                }
+                for fuente in item["source_results"]
+            ],
+        }
+        for item in ejecuciones
+    ]
     metrics = [
         {"label": "Ofertas detectadas", "value": str(len(lista_ofertas)), "detail": "en almacenamiento", "tone": "blue"},
         {"label": "Ofertas relevantes", "value": str(len(clasificacion["relevantes"])), "detail": "según filtros actuales", "tone": "cyan"},
@@ -154,7 +171,7 @@ def construir_modelo_dashboard(
         "metrics": metrics,
         "offers": filas[:10],
         "sources": fuentes,
-        "runs": ejecuciones,
+        "runs": ejecuciones_dashboard,
         "pending_count": len(clasificacion["pendientes_revision"]),
     }
 
@@ -201,28 +218,9 @@ async def ejecutar_busqueda_desde_ui(
         resumen = {
             "estado": resultado.estado,
             "mensaje": resultado.error,
+            "error_historial": getattr(resultado, "error_historial", None),
             "resultado": resultado,
         }
-        with _HISTORIAL_LOCK:
-            _HISTORIAL_SESION.append({
-                "source": ", ".join(ids),
-                "state": resultado.estado,
-                "count": len(resultado.ofertas_importadas),
-                "duration": sum(item.duracion_segundos for item in resultado.resultados_fuentes),
-                "run_id": next(iter(resultado.metadatos_ejecucion.values()), {}).get("run_id"),
-                "when": datetime.now(timezone.utc).astimezone().strftime("%Y-%m-%d %H:%M %Z"),
-                "error": resultado.error,
-                "sources": [
-                    {
-                        "name": item.nombre,
-                        "state": item.estado,
-                        "count": item.cantidad,
-                        "duration": item.duracion_segundos,
-                        "error": item.error,
-                    }
-                    for item in resultado.resultados_fuentes
-                ],
-            })
         return resumen
     except Exception:
         return {"estado": "error", "mensaje": "Error inesperado al ejecutar la búsqueda."}
@@ -336,10 +334,10 @@ def _render_dashboard(*, demo: bool = False) -> None:
                                 ui.label(source.get("description") or source["kind"]).classes("source-kind")
                             ui.label(source["state"]).classes("state-label")
             with ui.element("section").classes("panel"):
-                ui.label("Últimas ejecuciones de esta sesión").classes("section-title")
+                ui.label("Últimas ejecuciones").classes("section-title")
                 ejecuciones = modelo["runs"]
                 if not ejecuciones:
-                    ui.label("No hay ejecuciones registradas en esta sesión.").classes("empty-state mt-3")
+                    ui.label("No hay ejecuciones registradas.").classes("empty-state mt-3")
                 else:
                     with ui.column().classes("activity-list mt-3"):
                         for ejecucion in ejecuciones:
@@ -447,6 +445,8 @@ def _render_fuentes() -> None:
                     estados[fuente.fuente_id].set_text(fuente.estado)
             if resultado.error:
                 ui.notify(resultado.error, type="negative")
+            if getattr(resultado, "error_historial", None):
+                ui.notify(resultado.error_historial, type="warning")
             elif resultado.estado == "parcial":
                 ui.notify("Búsqueda parcial: algunas fuentes fallaron; se conservaron los resultados válidos.", type="warning")
                 ui.navigate.to("/")
@@ -645,45 +645,69 @@ def _render_ofertas() -> None:
     aplicar_filtros()
 
 
+def construir_modelo_historial(ejecuciones: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    """Prepara ejecuciones persistidas para la vista y permite probarla sin UI."""
+    registros = ejecuciones if ejecuciones is not None else consultar_ejecuciones()
+    return {"executions": [dict(item) for item in reversed(registros)]}
+
+
 def _render_historial() -> None:
-    with _HISTORIAL_LOCK:
-        ejecuciones = [dict(item) for item in _HISTORIAL_SESION[-20:]][::-1]
-    ui.label("Las ejecuciones completas se mantienen en memoria durante esta sesión.").classes("notice")
-    if ejecuciones:
-        ui.label("Ejecuciones de esta sesión").classes("section-title")
-        with ui.column().classes("activity-list mt-3 mb-5"):
-            for item in ejecuciones:
-                run_id = f" · Run ID {item['run_id']}" if item.get("run_id") else ""
-                with ui.row().classes("activity-row w-full"):
-                    with ui.column().classes("gap-0"):
-                        ui.label(item["source"]).classes("activity-name")
-                        ui.label(f"{item.get('when', 'Esta sesión')} · {item['state']} · {item['duration']:.1f} s{run_id}").classes("activity-meta")
-                        for fuente_resultado in item.get("sources", []):
-                            detalle_fuente = (
-                                f"{fuente_resultado['name']}: {fuente_resultado['state']} · "
-                                f"{fuente_resultado['count']} ofertas · {fuente_resultado['duration']:.1f} s"
-                            )
-                            if fuente_resultado.get("error"):
-                                detalle_fuente += f" · {fuente_resultado['error']}"
-                            ui.label(detalle_fuente).classes("activity-meta")
-                    ui.label(f"{item['count']} ofertas").classes("activity-count")
-    else:
-        ui.label("No hay ejecuciones en esta sesión.").classes("empty-state w-full mb-5")
-    ui.label("Detecciones conservadas en almacenamiento").classes("section-title")
     try:
-        detecciones = consultar_detecciones()
-    except ConsultaOfertasError as error:
-        ui.label(f"No se pudo leer el historial de detecciones: {error}").classes("notice")
+        ejecuciones = construir_modelo_historial()["executions"]
+    except HistorialEjecucionesError as error:
+        ui.label(f"No se pudo leer el historial de ejecuciones: {error}").classes("notice")
         return
-    if not detecciones:
-        ui.label("Todavía no hay detecciones almacenadas.").classes("empty-state w-full mt-3")
+    if not ejecuciones:
+        ui.label("Todavía no hay ejecuciones registradas.").classes("empty-state w-full")
         return
+
+    detalle = ui.column().classes("w-full mt-4")
+
+    def mostrar_detalle(ejecucion: dict[str, Any]) -> None:
+        detalle.clear()
+        with detalle:
+            with ui.element("section").classes("panel w-full"):
+                ui.label("Detalle de ejecución").classes("section-title")
+                ui.label(
+                    f"ID {ejecucion['execution_id']} · {ejecucion['status']} · "
+                    f"{ejecucion['duration_seconds']:.1f} s"
+                ).classes("section-subtitle")
+                ui.label(
+                    f"Ofertas obtenidas: {ejecucion['offers_obtained']} · "
+                    f"Nuevas: {ejecucion['new_offers']} · "
+                    f"Actualizadas: {ejecucion['updated_offers']} · "
+                    f"Duplicados confirmados: {ejecucion['confirmed_duplicates']} · "
+                    f"Grupos posibles: {ejecucion['possible_duplicate_groups']}"
+                ).classes("activity-meta mt-2")
+                ui.label("Resultado por fuente").classes("section-title mt-4")
+                for fuente in ejecucion["source_results"]:
+                    ui.label(
+                        f"{fuente['name']} ({fuente['source_id']}): {fuente['status']} · "
+                        f"{fuente['offer_count']} ofertas · {fuente['duration_seconds']:.1f} s"
+                    ).classes("activity-meta")
+                    if fuente.get("error"):
+                        ui.label(fuente["error"]).classes("text-orange-3 text-caption")
+                if ejecucion.get("excel_export") is not None:
+                    excel = ejecucion["excel_export"]
+                    ui.label(f"Exportación Excel: {excel['status']}").classes("activity-meta mt-3")
+                    if excel.get("error"):
+                        ui.label(excel["error"]).classes("text-orange-3 text-caption")
+
+    ui.label("Ejecuciones persistidas en este dispositivo").classes("section-title")
     with ui.column().classes("activity-list mt-3"):
-        for deteccion in detecciones[:30]:
-            with ui.row().classes("activity-row w-full"):
-                with ui.column().classes("gap-0"):
-                    ui.label(f"{deteccion.get('source') or 'Fuente desconocida'} · {deteccion.get('title') or 'Oferta'}").classes("activity-name")
-                    ui.label(str(deteccion.get("detected_at") or "Fecha no indicada")).classes("activity-meta")
+        for ejecucion in ejecuciones:
+            fuentes = ", ".join(ejecucion["selected_sources"])
+            with ui.row().classes("activity-row w-full flex-wrap"):
+                with ui.column().classes("gap-0 grow"):
+                    ui.label(fuentes or "Sin fuentes").classes("activity-name")
+                    ui.label(
+                        f"{ejecucion['started_at']} · {ejecucion['status']} · "
+                        f"{ejecucion['offers_obtained']} ofertas · {ejecucion['duration_seconds']:.1f} s"
+                    ).classes("activity-meta")
+                ui.button(
+                    "Ver detalle",
+                    on_click=lambda item=ejecucion: mostrar_detalle(item),
+                ).props("flat color=cyan-4 no-caps")
 
 
 def build_ui() -> None:
@@ -706,7 +730,7 @@ def build_ui() -> None:
 
     @ui.page("/historial", title=f"Historial · {APP_TITLE}")
     def history_page() -> None:
-        _page_frame("historial", "Historial", "Ejecuciones de esta sesión y detecciones persistidas.", _render_historial)
+        _page_frame("historial", "Historial", "Ejecuciones completas conservadas entre reinicios.", _render_historial)
 
 
 def dashboard_view_model(data: dict[str, Any] | None = None) -> dict[str, Any]:

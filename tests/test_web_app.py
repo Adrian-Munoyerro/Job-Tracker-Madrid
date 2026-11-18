@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from scripts.web import app as web_app
-from scripts.web.demo_data import obtener_datos_demo
+from scripts.historial_ejecuciones import consultar_ejecuciones, registrar_ejecucion
 
 
 def resultado_busqueda(estado="exito", *, imported=None, error=None, fuentes=None, run_id=None):
@@ -111,12 +111,35 @@ class WebDataTests(unittest.TestCase):
         self.assertEqual(set(rutas), {"/", "/demo", "/ofertas", "/fuentes", "/historial"})
         iniciar.assert_not_called()
 
+    def test_modelo_historial_muestra_ejecuciones_persistidas_en_orden_reciente(self):
+        ejecuciones = [
+            {"execution_id": "old", "started_at": "2026-01-01T10:00:00+00:00", "selected_sources": ["json"]},
+            {"execution_id": "new", "started_at": "2026-01-02T10:00:00+00:00", "selected_sources": ["json", "infojobs"]},
+        ]
+        with patch.object(web_app, "consultar_ejecuciones", return_value=ejecuciones):
+            modelo = web_app.construir_modelo_historial()
+        self.assertEqual([item["execution_id"] for item in modelo["executions"]], ["new", "old"])
+
+    def test_historial_web_se_recupera_desde_archivo_tras_reinicio(self):
+        with tempfile.TemporaryDirectory() as temporal:
+            ruta = Path(temporal) / "history.json"
+            registro = {
+                "execution_id": "persisted", "started_at": "2026-01-01T10:00:00+00:00",
+                "finished_at": "2026-01-01T10:00:01+00:00", "duration_seconds": 1,
+                "selected_sources": ["json"], "status": "success", "offers_obtained": 0,
+                "new_offers": 0, "updated_offers": 0, "confirmed_duplicates": 0,
+                "possible_duplicate_groups": 0,
+                "source_results": [{"source_id": "json", "name": "JSON", "status": "exito",
+                                    "offer_count": 0, "duration_seconds": 1, "error": None}],
+                "excel_export": None,
+            }
+            registrar_ejecucion(registro, ruta)
+            with patch.object(web_app, "consultar_ejecuciones", side_effect=lambda: consultar_ejecuciones(ruta)):
+                modelo = web_app.construir_modelo_historial()
+            self.assertEqual(modelo["executions"][0]["execution_id"], "persisted")
+
 
 class WebSearchTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        with web_app._HISTORIAL_LOCK:
-            web_app._HISTORIAL_SESION.clear()
-
     async def _inline_io(self, callback):
         return callback()
 

@@ -25,9 +25,10 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/servicios/busqueda.py`: servicio independiente de CLI/UI que acepta fuentes, confirmación y rutas, reutiliza registro, orquestador, configuración, persistencia, filtro y exportador, y devuelve un `ResultadoBusqueda` estructurado. Sus dependencias se pueden sustituir en pruebas. No imprime ni llama a `sys.exit`.
 - `scripts/main.py`: interfaz CLI ligera sobre el servicio. Mantiene JSON por defecto, `--fuentes`, los alias `--source`, `--confirm-run`, `--ofertas`, `--configuracion`, `--almacenamiento` y exportación Excel opcional. Presenta los resultados y conserva los códigos de salida previos.
 - `scripts/consultar_ofertas.py`: consultas de solo lectura del almacenamiento persistente; devuelve ofertas con `first_seen_at`, `last_seen_at` y procedencias, y detecciones ordenadas por fecha. No escribe ni cambia el esquema.
+- `scripts/historial_ejecuciones.py`: registra resúmenes de ejecuciones en `data/historial_ejecuciones.json`, con validación, identificadores únicos, orden temporal, bloqueo y reemplazo atómico. No conserva ofertas ni errores sin sanitizar.
 - `scripts/decisiones_ofertas.py`: almacena decisiones y notas personales en un JSON independiente, con escritura atómica e identidad por fuente/ID o URL normalizada.
 - `scripts/web/explorador_ofertas.py`: prepara filas reales, combina búsquedas y filtros, ordena resultados y valida enlaces externos.
-- `app.py` y `scripts/web/`: interfaz NiceGUI 4.0.0 conectada al servicio de búsqueda y al almacenamiento. Fuentes se seleccionan individualmente; InfoJobs requiere confirmación explícita de uso externo y posibles costes. Dashboard y Ofertas usan datos persistidos; las notas/decisiones están separadas del historial automático. Vista demo solo en `/demo`. Escucha en `127.0.0.1:8080`, sin recarga automática.
+- `app.py` y `scripts/web/`: interfaz NiceGUI 4.0.0 conectada al servicio de búsqueda y al almacenamiento. Fuentes se seleccionan individualmente; InfoJobs requiere confirmación explícita de uso externo y posibles costes. Dashboard y Ofertas usan datos persistidos; el Historial lee las ejecuciones completas desde JSON, incluso después de reiniciar. Las notas/decisiones personales permanecen separadas. Vista demo solo en `/demo`. Escucha en `127.0.0.1:8080`, sin recarga automática.
 - `scripts/exportar_excel.py`: exporta las categorías del filtrador a una hoja separada, conserva anotaciones personales y trabaja sobre una salida distinta del original con verificación, backup y reemplazo atómico.
 
 Para que Excel reciba las fechas de detección autoritativas, `persistir_ofertas()` conserva sus claves de retorno actuales y añade `nuevas_ofertas_con_metadatos` y `ofertas_actualizadas_con_metadatos`, con `first_seen_at` y `last_seen_at`.
@@ -51,7 +52,7 @@ Interfaz web local (datos persistidos; demo explícita en `/demo`):
 .\.venv\Scripts\python.exe app.py
 ```
 
-NiceGUI se configura para `http://127.0.0.1:8080`, con `reload=False`. La página Fuentes usa el registro real; el Explorador combina filtros acumulativos y guarda decisiones/notas en `data/decisiones_personales.json`. Las ejecuciones de la sesión permanecen en memoria y el almacenamiento de ofertas conserva detecciones por oferta.
+NiceGUI se configura para `http://127.0.0.1:8080`, con `reload=False`. La página Fuentes usa el registro real; el Explorador combina filtros acumulativos y guarda decisiones/notas en `data/decisiones_personales.json`. Las ejecuciones se guardan en `data/historial_ejecuciones.json`; el almacenamiento de ofertas conserva por separado las detecciones por oferta.
 
 Selección multi-fuente (actualmente están implementadas JSON e InfoJobs):
 
@@ -101,7 +102,7 @@ Ejecutar desde PowerShell:
 ..\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Última suite completa: 225 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
+Última suite completa: 242 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
 
 Último commit observado antes de la integración del orquestador: `852dc03 feat: add configurable experience filtering`. Los cambios actuales no se han confirmado. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
 
@@ -112,7 +113,7 @@ Ejecutar desde PowerShell:
 3. Si se desea validar con un libro real, hacerlo posteriormente sobre una copia de trabajo indicada por el usuario; esta implementación se verificó solo con libros ficticios y temporales.
 4. Añadir hasta tres fuentes adicionales mediante adaptadores independientes y fuentes autorizadas.
 5. Evaluar configuración individual de búsqueda por fuente sin mezclarla con las preferencias del filtro.
-6. Probar visualmente el Explorador con ofertas persistidas de prueba y decidir si se requiere un historial de ejecuciones durable.
+6. Probar visualmente el Explorador y el historial persistente con ejecuciones de prueba.
 7. Completar documentación de instalación y preparar publicación segura en GitHub.
 
 ## Instrucciones para nuevas conversaciones
