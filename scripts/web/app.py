@@ -86,6 +86,13 @@ def obtener_fuentes_disponibles() -> list[DefinicionFuente]:
     return [REGISTRO_FUENTES.obtener(fuente_id) for fuente_id in REGISTRO_FUENTES.ids]
 
 
+def _formatear_duracion(duracion: object) -> str:
+    """Presenta segundos cuando están disponibles o un texto de respaldo."""
+    if isinstance(duracion, (int, float)) and not isinstance(duracion, bool):
+        return f"{duracion:.1f} s"
+    return "Duración no disponible"
+
+
 def construir_modelo_dashboard(
     ofertas: list[dict[str, Any]] | None = None,
     *,
@@ -341,13 +348,15 @@ def _render_dashboard(*, demo: bool = False) -> None:
                             with ui.row().classes("activity-row w-full"):
                                 with ui.column().classes("gap-0"):
                                     ui.label(ejecucion["source"]).classes("activity-name")
-                                    ui.label(f"{ejecucion.get('when', 'Esta sesión')} · {ejecucion['state']} · {ejecucion['duration']:.1f} s").classes("activity-meta")
+                                    duracion = _formatear_duracion(ejecucion.get("duration"))
+                                    ui.label(f"{ejecucion.get('when', 'Esta sesión')} · {ejecucion['state']} · {duracion}").classes("activity-meta")
                                 if ejecucion.get("error"):
                                     ui.label(ejecucion["error"]).classes("text-orange-3 text-caption")
                                 for fuente_resultado in ejecucion.get("sources", []):
                                     estado_fuente = (
                                         f"{fuente_resultado['name']}: {fuente_resultado['state']} · "
-                                        f"{fuente_resultado['count']} ofertas · {fuente_resultado['duration']:.1f} s"
+                                        f"{fuente_resultado['count']} ofertas · "
+                                        f"{_formatear_duracion(fuente_resultado.get('duration'))}"
                                     )
                                     if fuente_resultado.get("error"):
                                         estado_fuente += f" · {fuente_resultado['error']}"

@@ -32,6 +32,19 @@ class WebDataTests(unittest.TestCase):
         self.assertTrue(modelo["is_demo"])
         self.assertIn("ficticios", modelo["notice"])
 
+    def test_duracion_de_ejecucion_demo_ausente_y_duracion_numerica(self):
+        modelo = web_app.construir_modelo_dashboard(demo=True)
+        # Los ejemplos no declaran tiempos reales ni necesitan incluir duration.
+        self.assertNotIn("duration", modelo["runs"][0])
+        self.assertEqual(
+            web_app._formatear_duracion(modelo["runs"][0].get("duration")),
+            "Duración no disponible",
+        )
+        self.assertEqual(web_app._formatear_duracion(2.345), "2.3 s")
+
+    def test_duracion_nula_se_muestra_como_no_disponible(self):
+        self.assertEqual(web_app._formatear_duracion(None), "Duración no disponible")
+
     def test_dashboard_real_usa_datos_consultados_y_clasificacion_actual(self):
         ofertas = [{"title": "Helpdesk", "company": "Empresa", "location": "Madrid", "source": "json"}]
         clasificacion = {
