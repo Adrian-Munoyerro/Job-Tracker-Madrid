@@ -34,6 +34,20 @@ class ApifyConnectionError(RuntimeError):
     """Indica que Apify no permitió consultar los metadatos del Actor."""
 
 
+_ESTADOS_APIFY = {"READY", "RUNNING", "SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTING", "ABORTED"}
+
+
+def _diagnostico_tecnico(error: BaseException, fase: str, *, estado: object = None) -> str:
+    """Return a safe allowlist summary without exception text."""
+    partes = [f"fase={fase}", f"tipo={type(error).__name__}"]
+    codigo_http = getattr(error, "status_code", None)
+    if type(codigo_http) is int and 100 <= codigo_http <= 599:
+        partes.append(f"http={codigo_http}")
+    if isinstance(estado, str) and estado in _ESTADOS_APIFY:
+        partes.append(f"estado={estado}")
+    return "Apify diagnostic: " + "; ".join(partes)
+
+
 class ApifyRunError(RuntimeError):
     """Indica que la ejecución o la lectura de resultados del Actor falló."""
 
@@ -153,31 +167,63 @@ def _ejecutar_actor(
             wait_duration=timedelta(minutes=5),
         )
     except ApifyApiError as error:
-        raise ApifyRunError(_resumir_error_apify(error, "la ejecución del Actor")) from error
+        raise ApifyRunError(
+            f"{_resumir_error_apify(error, 'la ejecución del Actor')} "
+            f"({_diagnostico_tecnico(error, 'actor_call')})"
+        ) from error
     except Exception as error:
-        raise ApifyRunError("No se pudo completar la ejecución del Actor por un error de conexión.") from error
+        raise ApifyRunError(
+            "No se pudo completar la ejecución del Actor por un error de conexión. "
+            f"({_diagnostico_tecnico(error, 'actor_call')})"
+        ) from error
 
     if run is None:
-        raise ApifyRunError("Apify no devolvió información de la ejecución del Actor.")
+        error = ApifyRunError()
+        raise ApifyRunError(
+            "Apify no devolvió información de la ejecución del Actor. "
+            f"({_diagnostico_tecnico(error, 'run_response')})"
+        )
 
     run_id = _leer_metadato(run, "id")
     status = _leer_metadato(run, "status")
     dataset_id = _leer_metadato(run, "default_dataset_id")
     if not isinstance(run_id, str) or not run_id.strip():
-        raise ApifyRunError("La ejecución no incluye un identificador válido.")
+        error = ApifyRunError()
+        raise ApifyRunError(
+            "La ejecución no incluye un identificador válido. "
+            f"({_diagnostico_tecnico(error, 'run_response')})"
+        )
     if not isinstance(status, str) or not status.strip():
-        raise ApifyRunError("La ejecución no incluye un estado final válido.")
+        error = ApifyRunError()
+        raise ApifyRunError(
+            "La ejecución no incluye un estado final válido. "
+            f"({_diagnostico_tecnico(error, 'run_response')})"
+        )
     if status != "SUCCEEDED":
-        raise ApifyRunError(f"La ejecución del Actor terminó con estado {status}.")
+        estado_seguro = status if isinstance(status, str) and status in _ESTADOS_APIFY else None
+        raise ApifyRunError(
+            f"La ejecución del Actor terminó con estado {estado_seguro or 'desconocido'}. "
+            f"({_diagnostico_tecnico(ApifyRunError(), 'run_status', estado=estado_seguro)})"
+        )
     if not isinstance(dataset_id, str) or not dataset_id.strip():
-        raise ApifyRunError("La ejecución finalizó sin un dataset de resultados.")
+        error = ApifyRunError()
+        raise ApifyRunError(
+            "La ejecución finalizó sin un dataset de resultados. "
+            f"({_diagnostico_tecnico(error, 'run_response', estado=status)})"
+        )
 
     try:
         registros = list(cliente.dataset(dataset_id).iterate_items(limit=max_items))
     except ApifyApiError as error:
-        raise ApifyRunError(_resumir_error_apify(error, "la lectura del dataset")) from error
+        raise ApifyRunError(
+            f"{_resumir_error_apify(error, 'la lectura del dataset')} "
+            f"({_diagnostico_tecnico(error, 'dataset_read')})"
+        ) from error
     except Exception as error:
-        raise ApifyRunError("No se pudieron recuperar los resultados del dataset.") from error
+        raise ApifyRunError(
+            "No se pudieron recuperar los resultados del dataset. "
+            f"({_diagnostico_tecnico(error, 'dataset_read')})"
+        ) from error
 
     return {
         "run_id": run_id,

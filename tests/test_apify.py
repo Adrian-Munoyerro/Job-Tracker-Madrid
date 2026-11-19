@@ -306,6 +306,19 @@ class EjecutarActorInfoJobsTests(unittest.TestCase):
             with self.assertRaisesRegex(ApifyRunError, "Permisos insuficientes") as error:
                 ejecutar_actor_infojobs({}, max_items=5)
         self.assertNotIn("detalle privado", str(error.exception))
+        self.assertIn("fase=actor_call", str(error.exception))
+        self.assertIn("tipo=ForbiddenError", str(error.exception))
+        self.assertIn("http=403", str(error.exception))
+
+    def test_error_de_conexion_incluye_tipo_sin_mensaje_privado(self) -> None:
+        self.actor.call.side_effect = RuntimeError("token=secreto; respuesta privada")
+        with patch.object(apify, "crear_cliente_apify", return_value=self.cliente):
+            with self.assertRaises(ApifyRunError) as error:
+                ejecutar_actor_infojobs({}, max_items=5)
+        self.assertIn("fase=actor_call", str(error.exception))
+        self.assertIn("tipo=RuntimeError", str(error.exception))
+        self.assertNotIn("secreto", str(error.exception))
+        self.assertNotIn("respuesta privada", str(error.exception))
 
     def test_max_items_debe_ser_positivo(self) -> None:
         with self.assertRaisesRegex(ValueError, "entero positivo"):
@@ -421,8 +434,11 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
             "id": "linkedin-run", "status": "FAILED", "default_dataset_id": "dataset"
         }
         with patch.object(apify, "crear_cliente_apify", return_value=cliente):
-            with self.assertRaisesRegex(ApifyRunError, "estado FAILED"):
+            with self.assertRaisesRegex(ApifyRunError, "estado FAILED") as error:
                 ejecutar_actor_linkedin({"limit": 10}, max_items=10)
+        self.assertIn("fase=run_status", str(error.exception))
+        self.assertIn("tipo=ApifyRunError", str(error.exception))
+        self.assertIn("estado=FAILED", str(error.exception))
         cliente.dataset.assert_not_called()
 
 

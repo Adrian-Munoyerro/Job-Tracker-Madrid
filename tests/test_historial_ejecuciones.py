@@ -53,7 +53,7 @@ class HistorialEjecucionesTests(unittest.TestCase):
         items = [
             ejecucion("ok"),
             ejecucion("partial", status="partial", source_status="error", error="trace token=secret"),
-            ejecucion("failed", status="failed", offers=0, source_status="error", error="API response private"),
+            ejecucion("failed", status="failed", offers=0, source_status="error", error="Apify diagnostic: phase=actor_call; type=ForbiddenError; http=403"),
             ejecucion("empty", offers=0),
         ]
         for item in items:
@@ -61,7 +61,15 @@ class HistorialEjecucionesTests(unittest.TestCase):
         guardadas = consultar_ejecuciones(self.ruta)
         self.assertEqual({item["status"] for item in guardadas}, {"success", "partial", "failed"})
         self.assertEqual(consultar_ejecucion("empty", self.ruta)["offers_obtained"], 0)
-        self.assertEqual(guardadas[1]["source_results"][0]["error"], "Error controlado durante la ejecución de la fuente.")
+        errores_guardados = [
+            item["source_results"][0]["error"]
+            for item in guardadas
+            if item["source_results"][0]["status"] == "error"
+        ]
+        self.assertEqual(
+            errores_guardados,
+            ["Error controlado durante la ejecución de la fuente."] * 2,
+        )
 
     def test_consulta_orden_cronologico_consulta_individual_y_reinicio(self):
         registrar_ejecucion(ejecucion("later", started="2026-01-02T10:00:00+00:00"), self.ruta)

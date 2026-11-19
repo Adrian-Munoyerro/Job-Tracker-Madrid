@@ -58,7 +58,12 @@ class AdaptadorLinkedIn:
         run_id = ejecucion.get("run_id")
         status = ejecucion.get("status")
         if not isinstance(registros, list) or not isinstance(run_id, str) or status != "SUCCEEDED":
-            raise ErrorAdaptadorFuente("La respuesta de ejecución de LinkedIn no es válida.")
+            estados_validos = {"READY", "RUNNING", "SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTING", "ABORTED"}
+            estado = status if isinstance(status, str) and status in estados_validos else "desconocido"
+            raise ErrorAdaptadorFuente(
+                "La respuesta de ejecución de LinkedIn no es válida. "
+                f"Diagnóstico técnico Apify: fase=run_response; tipo=InvalidRunResponse; estado={estado}"
+            )
         if contexto.notificar_ejecucion is not None:
             contexto.notificar_ejecucion(
                 "linkedin", {"run_id": run_id, "status": status, "records_count": len(registros)}
@@ -69,4 +74,7 @@ class AdaptadorLinkedIn:
                 registros, {"run_id": run_id, "captured_at": captured_at}
             )
         except LinkedInDataError as error:
-            raise ErrorAdaptadorFuente(f"No se pudieron normalizar ofertas de LinkedIn: {error}") from error
+            raise ErrorAdaptadorFuente(
+                "No se pudieron normalizar ofertas de LinkedIn. "
+                f"Diagnóstico técnico Apify: fase=record_normalization; tipo={type(error).__name__}"
+            ) from error
