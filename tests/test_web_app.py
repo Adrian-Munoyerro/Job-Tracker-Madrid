@@ -97,8 +97,10 @@ class WebDataTests(unittest.TestCase):
         self.assertTrue(por_id["linkedin"].requiere_confirmacion)
         self.assertTrue(por_id["indeed"].puede_tener_coste)
         self.assertTrue(por_id["indeed"].requiere_confirmacion)
+        self.assertTrue(por_id["spain_jobs"].puede_tener_coste)
+        self.assertTrue(por_id["spain_jobs"].requiere_confirmacion)
         self.assertTrue(all(fuente.descripcion for fuente in fuentes))
-        self.assertLessEqual(len(fuentes), 5)
+        self.assertEqual(len(fuentes), 6)  # Cinco conectores externos más JSON local.
 
     def test_navegacion_incluye_las_secciones_funcionales(self):
         self.assertEqual(

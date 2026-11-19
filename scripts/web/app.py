@@ -43,7 +43,6 @@ NAVIGATION = (
 )
 
 _BUSQUEDA_LOCK = threading.Lock()
-MAX_FUENTES_VISIBLES = 5
 
 _CSS = """
 <style>
@@ -84,8 +83,6 @@ body { font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; 
 
 def obtener_fuentes_disponibles() -> list[DefinicionFuente]:
     """Devuelve únicamente las fuentes implementadas en el registro real."""
-    if len(REGISTRO_FUENTES.ids) > MAX_FUENTES_VISIBLES:
-        return [REGISTRO_FUENTES.obtener(fuente_id) for fuente_id in REGISTRO_FUENTES.ids[:MAX_FUENTES_VISIBLES]]
     return [REGISTRO_FUENTES.obtener(fuente_id) for fuente_id in REGISTRO_FUENTES.ids]
 
 

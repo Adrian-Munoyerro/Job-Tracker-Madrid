@@ -122,6 +122,11 @@ def _crear_registro_predeterminado() -> RegistroFuentes:
 
         return AdaptadorIndeed()
 
+    def crear_adaptador_spain_jobs() -> AdaptadorFuente:
+        from scripts.fuentes.adaptador_spain_jobs import AdaptadorSpainJobs
+
+        return AdaptadorSpainJobs()
+
     return RegistroFuentes(
         (
             DefinicionFuente(
@@ -162,6 +167,15 @@ def _crear_registro_predeterminado() -> RegistroFuentes:
                 nombre="Indeed mediante Apify",
                 crear_adaptador=crear_adaptador_indeed,
                 descripcion="Busca ofertas en Indeed mediante el Actor de Apify; requiere confirmación y puede generar costes.",
+                requiere_confirmacion=True,
+                puede_tener_coste=True,
+                es_externa=True,
+            ),
+            DefinicionFuente(
+                fuente_id="spain_jobs",
+                nombre="Spain Jobs Scraper mediante Apify",
+                crear_adaptador=crear_adaptador_spain_jobs,
+                descripcion="Busca en Infoempleo, Empléate, Trabajos.com y Ticjob con un Actor de Apify; requiere confirmación y puede generar costes.",
                 requiere_confirmacion=True,
                 puede_tener_coste=True,
                 es_externa=True,

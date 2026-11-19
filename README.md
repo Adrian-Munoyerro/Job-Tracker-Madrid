@@ -60,7 +60,7 @@ deben proporcionarse juntos.
   --excel-salida "salida\Seguimiento.xlsx"
 ```
 
-Las fuentes implementadas son `json`, `infojobs`, `tecnoempleo`, `linkedin` e `indeed`. Se pueden seleccionar varias con
+Las fuentes implementadas son `json`, `infojobs`, `tecnoempleo`, `linkedin`, `indeed` y `spain_jobs`. Se pueden seleccionar varias con
 `--fuentes`; si se omite, se conserva JSON como valor predeterminado. `--ofertas` solo se
 permite si se selecciona JSON:
 
@@ -74,7 +74,7 @@ permite si se selecciona JSON:
 .\.venv\Scripts\python.exe -m scripts.main --fuentes indeed --confirm-run
 ```
 
-InfoJobs, Tecnoempleo, LinkedIn e Indeed utilizan Actors de Apify que pueden generar cargos. Solo se ejecutan
+InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs utilizan Actors de Apify que pueden generar cargos. Solo se ejecutan
 cuando se seleccionan y se proporciona `--confirm-run`; registrar una fuente no la ejecuta.
 JSON local no consume una plaza del límite de cinco conectores externos. `--source json` y
 `--source apify-infojobs` continúan disponibles temporalmente para compatibilidad, pero no se
@@ -140,10 +140,10 @@ frases en una ejecución con máximo total. No se lanzan ejecuciones independien
 clave. La plantilla Tecnoempleo conserva solo opciones propias del proveedor; los términos,
 ubicación y máximo se toman del perfil común.
 
-Para seleccionar las cuatro fuentes externas:
+Para seleccionar las cinco fuentes externas:
 
 ```powershell
-.\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs,tecnoempleo,linkedin --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs,tecnoempleo,linkedin,indeed,spain_jobs --confirm-run
 ```
 
 El token de Apify disponible puede estar restringido a InfoJobs. Antes de una primera ejecución
@@ -158,7 +158,7 @@ muestran las ofertas guardadas y su clasificación según la configuración vige
 los adaptadores realmente registrados; se seleccionan de forma independiente y solo se ejecutan
 los marcados. La búsqueda se ejecuta en un hilo de I/O para mantener la interfaz disponible.
 
-InfoJobs, Tecnoempleo, LinkedIn e Indeed mediante Apify pueden generar costes. Al seleccionar cualquiera, la interfaz
+InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs mediante Apify pueden generar costes. Al seleccionar cualquiera, la interfaz
 requiere confirmación explícita en un diálogo que informa del uso externo y de los posibles cargos.
 Cancelar no llama a ninguna fuente. JSON local no requiere esa confirmación. La interfaz no modifica Excel salvo que
 se conecten expresamente las rutas Excel al servicio; esta página no ofrece esa opción.
@@ -224,3 +224,15 @@ Indeed se registra con el ID `indeed` y utiliza exclusivamente el Actor [`kaix/i
 La consulta avanzada `title:("..." or "...")` se construye a partir de las palabras clave del perfil común en un único run; ubicación y máximo también proceden de ese perfil. `config/indeed.example.json` contiene las opciones específicas del proveedor (España, siete días, orden por fecha, modo básico, radio de 25 km y proxy Apify activado). `config/indeed.json` permite un override local y está excluido de Git. El máximo de diez resultados es global por ejecución.
 
 La documentación del Actor indica un precio por resultado; el coste final puede incluir además el consumo de plataforma y el proxy. Revisa la [página del Actor](https://apify.com/kaix/indeed-scraper) antes de autorizar una ejecución. El adaptador mapea solo campos estructurados y conserva los detalles salariales sin inferir modalidad cuando el resultado no la especifica.
+
+### Spain Jobs Scraper (cinco fuentes externas)
+
+Spain Jobs Scraper se selecciona con el ID `spain_jobs` y usa exclusivamente el Actor `bibian~spain-jobs-scraper` mediante Apify. Se solicita desde CLI con confirmación explícita:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.main --fuentes spain_jobs --confirm-run
+```
+
+NiceGUI lo muestra automáticamente en **Fuentes**; al seleccionarlo, su confirmación genérica de servicio externo debe aceptarse antes de iniciar. La configuración de búsqueda está en `config/spain_jobs.example.json`; `config/spain_jobs.json` es el override local ignorado por Git. El término inicial (`soporte N1`) es un único texto editable; el Actor no documenta una búsqueda OR o varias consultas equivalentes. No se generan cuatro ejecuciones por portal. `maxItems=10` es un techo compartido entre Infoempleo, Empléate, Trabajos.com y Ticjob. La deduplicación interna del Actor no sustituye la persistencia y deduplicación del proyecto; se conserva el dominio de origen de cada anuncio.
+
+El Actor es comunitario y aún muestra muy poco uso, así que su comportamiento no se considera validado en producción. Su página publica un precio desde 0,96 USD por 1.000 ofertas. Antes de autorizarlo, comprueba en Apify el precio y el acceso del token. Para un token restringido, consulta en la consola de Apify el ID interno del Actor y verifica que corresponde a `bibian/spain-jobs-scraper`; el identificador de API `bibian~spain-jobs-scraper` no debe presentarse como ID interno numérico ni se debe inventar otro. Restringe la autorización a este Actor. No se ejecutó durante el desarrollo.

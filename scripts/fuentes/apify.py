@@ -18,6 +18,7 @@ ACTOR_STORE_ID = "igolaizola/infojobs-scraper"
 TECNOEMPLEO_ACTOR_ID = "blackfalcondata/tecnoempleo-scraper"
 LINKEDIN_ACTOR_ID = "valig/linkedin-jobs-scraper"
 INDEED_ACTOR_ID = "kaix/indeed-scraper"
+SPAIN_JOBS_ACTOR_ID = "bibian~spain-jobs-scraper"
 _RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
 
 
@@ -236,3 +237,16 @@ def ejecutar_actor_indeed(
     if not isinstance(run_input, dict) or run_input.get("maxItems") != max_items:
         raise ValueError("maxItems debe coincidir con el límite de ejecución.")
     return _ejecutar_actor(INDEED_ACTOR_ID, run_input, max_items)
+
+
+def ejecutar_actor_spain_jobs(
+    run_input: dict[str, Any], max_items: int
+) -> dict[str, Any]:
+    """Ejecuta Spain Jobs Scraper con máximo total de diez ofertas."""
+    if isinstance(max_items, bool) or not isinstance(max_items, int):
+        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+    if not 1 <= max_items <= 10:
+        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+    if not isinstance(run_input, dict) or run_input.get("maxItems") != max_items:
+        raise ValueError("maxItems debe coincidir con el límite global de ejecución.")
+    return _ejecutar_actor(SPAIN_JOBS_ACTOR_ID, run_input, max_items)

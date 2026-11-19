@@ -819,5 +819,40 @@ class MainIndeedSelectionTests(unittest.TestCase):
         self.assertTrue(servicio.call_args.kwargs["confirm_run"])
 
 
+class MainSpainJobsSelectionTests(unittest.TestCase):
+    def test_cli_selecciona_spain_jobs_sin_ejecutar_si_falta_confirmacion(self) -> None:
+        with (
+            patch(
+                "scripts.main.ejecutar_busqueda",
+                return_value=ResultadoBusqueda(
+                    estado="error", codigo_salida=2,
+                    error="Spain Jobs Scraper requiere confirmación explícita con --confirm-run.",
+                ),
+            ) as servicio,
+            patch("scripts.fuentes.adaptador_spain_jobs.ejecutar_actor_spain_jobs") as ejecutar,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            codigo = main(["--fuentes", "spain_jobs"])
+        self.assertEqual(codigo, 2)
+        self.assertEqual(servicio.call_args.kwargs["fuentes"], ("spain_jobs",))
+        self.assertFalse(servicio.call_args.kwargs["confirm_run"])
+        ejecutar.assert_not_called()
+
+    def test_cli_reenvia_confirmacion_explicita(self) -> None:
+        with (
+            patch(
+                "scripts.main.ejecutar_busqueda",
+                return_value=ResultadoBusqueda(estado="exito", codigo_salida=0),
+            ) as servicio,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            codigo = main(["--fuentes", "spain_jobs", "--confirm-run"])
+        self.assertEqual(codigo, 0)
+        self.assertEqual(servicio.call_args.kwargs["fuentes"], ("spain_jobs",))
+        self.assertTrue(servicio.call_args.kwargs["confirm_run"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,10 @@
+{
+  "keywords": "soporte N1",
+  "location": "Madrid",
+  "sources": ["infoempleo", "empleate", "trabajos", "ticjob"],
+  "publishedWithinDays": 7,
+  "maxItems": 10,
+  "remote": "any",
+  "includeDescriptions": true,
+  "onlyNew": false
+}

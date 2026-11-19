@@ -11,6 +11,7 @@ config/busqueda.json
 config/linkedin.json
 config/tecnoempleo.json
 config/indeed.json
+config/spain_jobs.json
 data/
 backups/
 salida/

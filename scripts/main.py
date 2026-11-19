@@ -27,7 +27,11 @@ def _parsear_seleccion(argumentos: argparse.Namespace) -> tuple[str, ...]:
 
 def _mostrar_estado_ejecucion(fuente_id: str, metadatos: object) -> None:
     """Presenta el progreso de una fuente mientras el servicio la procesa."""
-    nombres = {"infojobs": "InfoJobs", "tecnoempleo": "Tecnoempleo", "linkedin": "LinkedIn", "indeed": "Indeed"}
+    nombres = {
+        "infojobs": "InfoJobs", "tecnoempleo": "Tecnoempleo",
+        "linkedin": "LinkedIn", "indeed": "Indeed",
+        "spain_jobs": "Spain Jobs Scraper",
+    }
     nombre = nombres.get(fuente_id)
     if nombre is None or not isinstance(metadatos, dict):
         return
@@ -50,7 +54,9 @@ def _mostrar_resultado(resultado: ResultadoBusqueda) -> None:
             print(f"{linea}; error: {fuente.error}", file=destino)
         else:
             print(linea, file=destino)
-        if fuente.fuente_id in {"infojobs", "tecnoempleo", "linkedin", "indeed"} and fuente.estado == "exito":
+        if fuente.fuente_id in {
+            "infojobs", "tecnoempleo", "linkedin", "indeed", "spain_jobs"
+        } and fuente.estado == "exito":
             detalles = resultado.metadatos_ejecucion.get(fuente.fuente_id, {})
             cuenta = detalles.get("records_count", 0)
             print(f"Registros recuperados: {cuenta}")

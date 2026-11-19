@@ -1,6 +1,6 @@
 # Estado del proyecto — Job-Tracker-Madrid
 
-Actualizado el 18 de noviembre de 2026. Este documento refleja el código y las comprobaciones locales; no acredita disponibilidad externa de Apify.
+Actualizado el 19 de noviembre de 2026. Este documento refleja el código y las comprobaciones locales; no acredita disponibilidad externa de Apify.
 
 ## Objetivo y entorno
 
@@ -19,7 +19,7 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/fuentes/linkedin.py`, `configuracion_linkedin.py` y `adaptador_linkedin.py`: normaliza y ejecuta el Actor de LinkedIn con campos de procedencia; mantiene `workType` separado de modalidad y omite datos del recruiter.
 - `scripts/fuentes/apify.py`: crea cliente, comprueba InfoJobs y ejecuta los Actors permitidos con límites y errores sanitizados.
 - `scripts/fuentes/contratos.py`: define el contrato de adaptador, contexto y resultados por fuente.
-- `scripts/fuentes/registro.py`: registra InfoJobs, Tecnoempleo, LinkedIn e Indeed con descripción y políticas de confirmación/coste; admite hasta cinco conectores externos más JSON local, que no consume cupo externo.
+- `scripts/fuentes/registro.py`: registra InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs con descripción y políticas de confirmación/coste; admite hasta cinco conectores externos más JSON local, que no consume cupo externo.
 - `scripts/fuentes/entrada_json.py` y `scripts/fuentes/adaptador_infojobs.py`: adaptadores finos que reutilizan importador, ejecutor y normalizador.
 - `scripts/fuentes/orquestador.py`: ejecuta secuencialmente solo las fuentes seleccionadas, mide duración y aísla fallos.
 - `scripts/ejecutar_infojobs.py`: CLI independiente con confirmación explícita.
@@ -58,7 +58,7 @@ Interfaz web local (datos persistidos; demo explícita en `/demo`):
 
 NiceGUI se configura para `http://127.0.0.1:8080`, con `reload=False`. La página Fuentes usa el registro real; el Explorador combina filtros acumulativos y guarda decisiones/notas en `data/decisiones_personales.json`. Las ejecuciones se guardan en `data/historial_ejecuciones.json`; el almacenamiento de ofertas conserva por separado las detecciones por oferta.
 
-Selección multi-fuente (JSON, InfoJobs, Tecnoempleo, LinkedIn e Indeed están registrados; las cinco plazas externas son independientes de JSON):
+Selección multi-fuente (JSON, InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs están registrados; las cinco plazas externas son independientes de JSON):
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.main --fuentes json
@@ -70,7 +70,7 @@ Selección multi-fuente (JSON, InfoJobs, Tecnoempleo, LinkedIn e Indeed están r
 
 `--ofertas` solo se acepta cuando se incluye `json`. Por compatibilidad se mantienen
 `--source json` y `--source apify-infojobs`; no se pueden combinar con `--fuentes`.
-InfoJobs, Tecnoempleo, LinkedIn e Indeed requieren selección y `--confirm-run` antes de iniciar cualquier fuente de la orden.
+InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs requieren selección y `--confirm-run` antes de iniciar cualquier fuente de la orden.
 La confirmación no se solicita ni se infiere por el hecho de que el adaptador esté registrado.
 Las fuentes se ejecutan secuencialmente y cada resultado informa estado, cantidad y duración.
 
@@ -117,7 +117,7 @@ Ejecutar desde PowerShell:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Última suite completa: 305 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
+Última suite completa: 327 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
 
 Último commit observado antes de la integración del orquestador: `852dc03 feat: add configurable experience filtering`. Los cambios actuales no se han confirmado. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
 
@@ -126,7 +126,7 @@ Ejecutar desde PowerShell:
 1. Validar una extracción real solo con confirmación explícita y revisar sus resultados.
 2. Probar deduplicación entre ejecuciones y fuentes con almacenamiento temporal.
 3. Si se desea validar con un libro real, hacerlo posteriormente sobre una copia de trabajo indicada por el usuario; esta implementación se verificó solo con libros ficticios y temporales.
-4. Añadir hasta dos fuentes externas adicionales mediante adaptadores independientes y fuentes autorizadas.
+4. Añadir cupo actual de cinco conectores externos mediante adaptadores independientes y fuentes autorizadas.
 5. Revisar y, si se autoriza, ampliar el alcance del token Apify para Tecnoempleo; nunca cambiar permisos automáticamente.
 6. Validar la relevancia de la consulta inicial de Tecnoempleo con una ejecución aprobada, porque su semántica aún no se verificó en vivo.
 7. Probar visualmente el Explorador y el historial persistente con ejecuciones de prueba.
@@ -138,6 +138,16 @@ Leer primero `AGENTS.md` y este archivo; revisar `git status` y `git log`, verif
 
 ## Indeed (incorporación actual)
 
-Indeed queda registrado con ID `indeed` como cuarto conector externo; JSON no consume plaza y aún queda una de las cinco plazas externas disponible. Los módulos `adaptador_indeed.py`, `indeed.py` y `configuracion_indeed.py` cargan el perfil común y una plantilla independiente `config/indeed.example.json`. El archivo local opcional `config/indeed.json` está excluido de Git. El adaptador compone una sola consulta avanzada OR de títulos, limita el run y el dataset al máximo del perfil (hasta diez), requiere `--confirm-run`, delega ejecución/errores al cliente Apify compartido y normaliza con validación del contrato común. El registro dinámico hace que CLI y NiceGUI descubran Indeed sin ramas específicas de interfaz.
+Indeed quedó registrado como cuarto conector externo, antes de incorporar Spain Jobs; JSON no consume plaza externa. Los módulos `adaptador_indeed.py`, `indeed.py` y `configuracion_indeed.py` cargan el perfil común y una plantilla independiente `config/indeed.example.json`. El archivo local opcional `config/indeed.json` está excluido de Git. El adaptador compone una sola consulta avanzada OR de títulos, limita el run y el dataset al máximo del perfil (hasta diez), requiere `--confirm-run`, delega ejecución/errores al cliente Apify compartido y normaliza con validación del contrato común. El registro dinámico hace que CLI y NiceGUI descubran Indeed sin ramas específicas de interfaz.
 
-El Actor configurado es `kaix/indeed-scraper`. La documentación del proveedor publica precio por resultado y pueden añadirse consumo de plataforma/proxy. No se ejecutó el Actor ni se hicieron llamadas API; el token actual puede no tener acceso y no se cambiaron credenciales ni permisos. Las pruebas usan fixtures ficticios y mocks. Suite completa tras la incorporación: 305 pruebas aprobadas.
+El Actor configurado es `kaix/indeed-scraper`. La documentación del proveedor publica precio por resultado y pueden añadirse consumo de plataforma/proxy. No se ejecutó el Actor ni se hicieron llamadas API; el token actual puede no tener acceso y no se cambiaron credenciales ni permisos. Las pruebas usan fixtures ficticios y mocks. Suite completa tras la incorporación: 327 pruebas aprobadas.
+
+## Spain Jobs Scraper (quinta fuente externa)
+
+El registro incorpora `spain_jobs` después de InfoJobs, Tecnoempleo, LinkedIn e Indeed. JSON sigue siendo auxiliar y no cuenta dentro de las cinco plazas externas. El Actor es `bibian~spain-jobs-scraper`, un único conector que consulta Infoempleo, Empléate, Trabajos.com y Ticjob. La configuración está separada en plantilla y override local; el archivo `config/spain_jobs.json` está ignorado por Git. El término se entrega como un solo string (`soporte N1` inicialmente), `onlyNew` permanece false y `maxItems` limita a diez ofertas combinadas entre los cuatro portales. La UI NiceGUI y el CLI lo descubren desde el registro y exigen confirmación común; el historial recibe el resultado por su formato genérico.
+
+El normalizador conserva `source` (dominio del portal), `sourceId`, el ID compuesto, fechas ISO y campos salariales; URL y campos obligatorios se validan. `remote` solo se convierte para `remote`, `hybrid` y `onsite`; `unknown` se omite. Si Empléate no publica empresa y marca confidencialidad, se usa `Empresa no publicada` y se guarda el indicador. `validThrough` se conserva como dato de origen, sin interpretarlo como caducidad.
+
+El Actor es comunitario, con pocos usuarios y reciente; no se considera probado en producción. Su precio publicado parte de 0,96 USD por 1.000 anuncios. No se ejecutó ni se consumieron créditos. El identificador API configurado es la ruta pública con `~`; para un token con recursos restringidos, confirmar el ID interno desde la consola de Apify y validar propietario/nombre antes de conceder acceso limitado al Actor. El ID interno no se adivinó ni se modificaron permisos. Quedan registradas las cinco plazas externas; añadir otro portal requerirá sustituir o reconfigurar una plaza.
+
+Suite completa tras esta incorporación: 327 pruebas aprobadas.
