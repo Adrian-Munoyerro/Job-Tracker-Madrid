@@ -15,10 +15,14 @@ from scripts.fuentes.configuracion_tecnoempleo import MAX_RESULTADOS_TECNOEMPLEO
 
 ACTOR_ID = "HlGZYxGXm8F3553Ji"
 ACTOR_STORE_ID = "igolaizola/infojobs-scraper"
-TECNOEMPLEO_ACTOR_ID = "blackfalcondata/tecnoempleo-scraper"
-LINKEDIN_ACTOR_ID = "valig/linkedin-jobs-scraper"
-INDEED_ACTOR_ID = "kaix/indeed-scraper"
-SPAIN_JOBS_ACTOR_ID = "bibian~spain-jobs-scraper"
+TECNOEMPLEO_ACTOR_ID = "KRyguh0t4MhZMUGTQ"
+TECNOEMPLEO_ACTOR_STORE_ID = "blackfalcondata/tecnoempleo-scraper"
+LINKEDIN_ACTOR_ID = "RIGGeqD6RqKmlVoQU"
+LINKEDIN_ACTOR_STORE_ID = "valig/linkedin-jobs-scraper"
+INDEED_ACTOR_ID = "BIeK7ZcYUrdxDgOEQ"
+INDEED_ACTOR_STORE_ID = "kaix/indeed-scraper"
+SPAIN_JOBS_ACTOR_ID = "pkRL2Qjbb12CMnyBX"
+SPAIN_JOBS_ACTOR_STORE_ID = "bibian/spain-jobs-scraper"
 _RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
 
 

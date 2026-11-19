@@ -86,6 +86,22 @@ perfil común. Las opciones locales de Tecnoempleo se guardan en `config/tecnoem
 por Git. El token Apify disponible puede estar restringido a InfoJobs, así que cada Actor externo
 debe autorizarse expresamente antes de su primera ejecución.
 
+### Identificadores Apify
+
+Las llamadas de ejecución usan los IDs internos confirmados en Apify Console; los Store IDs se
+reservan para documentación y procedencia. JSON no utiliza Apify:
+
+| Fuente | ACTOR_ID interno | ACTOR_STORE_ID público |
+| --- | --- | --- |
+| InfoJobs | `HlGZYxGXm8F3553Ji` | `igolaizola/infojobs-scraper` |
+| Tecnoempleo | `KRyguh0t4MhZMUGTQ` | `blackfalcondata/tecnoempleo-scraper` |
+| LinkedIn | `RIGGeqD6RqKmlVoQU` | `valig/linkedin-jobs-scraper` |
+| Indeed | `BIeK7ZcYUrdxDgOEQ` | `kaix/indeed-scraper` |
+| Spain Jobs | `pkRL2Qjbb12CMnyBX` | `bibian/spain-jobs-scraper` |
+
+La asignación de IDs no cambia los permisos del token. Verifica y limita manualmente los permisos
+por Actor en Apify Console antes de ejecutar las fuentes externas correspondientes.
+
 `--configuracion` selecciona el archivo de preferencias, `--ofertas` selecciona el JSON de
 entrada cuando JSON está entre las fuentes y `--almacenamiento` permite elegir el archivo de
 historial persistente. Si se omite, se usa la ruta predeterminada del proyecto.
@@ -235,4 +251,4 @@ Spain Jobs Scraper se selecciona con el ID `spain_jobs` y usa exclusivamente el 
 
 NiceGUI lo muestra automáticamente en **Fuentes**; al seleccionarlo, su confirmación genérica de servicio externo debe aceptarse antes de iniciar. La configuración de búsqueda está en `config/spain_jobs.example.json`; `config/spain_jobs.json` es el override local ignorado por Git. El término inicial (`soporte N1`) es un único texto editable; el Actor no documenta una búsqueda OR o varias consultas equivalentes. No se generan cuatro ejecuciones por portal. `maxItems=10` es un techo compartido entre Infoempleo, Empléate, Trabajos.com y Ticjob. La deduplicación interna del Actor no sustituye la persistencia y deduplicación del proyecto; se conserva el dominio de origen de cada anuncio.
 
-El Actor es comunitario y aún muestra muy poco uso, así que su comportamiento no se considera validado en producción. Su página publica un precio desde 0,96 USD por 1.000 ofertas. Antes de autorizarlo, comprueba en Apify el precio y el acceso del token. Para un token restringido, consulta en la consola de Apify el ID interno del Actor y verifica que corresponde a `bibian/spain-jobs-scraper`; el identificador de API `bibian~spain-jobs-scraper` no debe presentarse como ID interno numérico ni se debe inventar otro. Restringe la autorización a este Actor. No se ejecutó durante el desarrollo.
+El Actor es comunitario y aún muestra poco uso, así que su comportamiento no se considera validado en producción. Su ID interno y Store ID están documentados en la tabla anterior. La actualización de identificadores no cambia permisos ni implica que el token ya esté autorizado. No se ejecutó durante el desarrollo.

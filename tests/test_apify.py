@@ -15,9 +15,13 @@ from scripts.fuentes.apify import (
     ACTOR_ID,
     ACTOR_STORE_ID,
     TECNOEMPLEO_ACTOR_ID,
+    TECNOEMPLEO_ACTOR_STORE_ID,
     LINKEDIN_ACTOR_ID,
+    LINKEDIN_ACTOR_STORE_ID,
     INDEED_ACTOR_ID,
+    INDEED_ACTOR_STORE_ID,
     SPAIN_JOBS_ACTOR_ID,
+    SPAIN_JOBS_ACTOR_STORE_ID,
     ApifyConfigurationError,
     ApifyConnectionError,
     ApifyRunError,
@@ -38,6 +42,14 @@ class CrearClienteApifyTests(unittest.TestCase):
     def test_constante_actor(self) -> None:
         self.assertEqual(ACTOR_ID, "HlGZYxGXm8F3553Ji")
         self.assertEqual(ACTOR_STORE_ID, "igolaizola/infojobs-scraper")
+        self.assertEqual(TECNOEMPLEO_ACTOR_ID, "KRyguh0t4MhZMUGTQ")
+        self.assertEqual(TECNOEMPLEO_ACTOR_STORE_ID, "blackfalcondata/tecnoempleo-scraper")
+        self.assertEqual(LINKEDIN_ACTOR_ID, "RIGGeqD6RqKmlVoQU")
+        self.assertEqual(LINKEDIN_ACTOR_STORE_ID, "valig/linkedin-jobs-scraper")
+        self.assertEqual(INDEED_ACTOR_ID, "BIeK7ZcYUrdxDgOEQ")
+        self.assertEqual(INDEED_ACTOR_STORE_ID, "kaix/indeed-scraper")
+        self.assertEqual(SPAIN_JOBS_ACTOR_ID, "pkRL2Qjbb12CMnyBX")
+        self.assertEqual(SPAIN_JOBS_ACTOR_STORE_ID, "bibian/spain-jobs-scraper")
 
     def test_token_ausente(self) -> None:
         with (
@@ -324,6 +336,7 @@ class EjecutarActorTecnoempleoTests(unittest.TestCase):
             resultado = ejecutar_actor_tecnoempleo(self.run_input, max_items=10)
 
         self.cliente.actor.assert_called_once_with(TECNOEMPLEO_ACTOR_ID)
+        self.assertEqual(TECNOEMPLEO_ACTOR_ID, "KRyguh0t4MhZMUGTQ")
         self.assertNotEqual(TECNOEMPLEO_ACTOR_ID, ACTOR_ID)
         self.assertNotEqual(TECNOEMPLEO_ACTOR_ID, ACTOR_STORE_ID)
         self.actor.call.assert_called_once_with(
@@ -383,6 +396,7 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
         with patch.object(apify, "crear_cliente_apify", return_value=cliente):
             resultado = ejecutar_actor_linkedin(entrada, max_items=10)
         cliente.actor.assert_called_once_with(LINKEDIN_ACTOR_ID)
+        self.assertEqual(LINKEDIN_ACTOR_ID, "RIGGeqD6RqKmlVoQU")
         cliente.actor.return_value.call.assert_called_once_with(
             run_input=entrada,
             max_items=10,
@@ -424,6 +438,7 @@ class EjecutarActorIndeedTests(unittest.TestCase):
         with patch.object(apify, "crear_cliente_apify", return_value=cliente):
             resultado = ejecutar_actor_indeed(entrada, max_items=10)
         cliente.actor.assert_called_once_with(INDEED_ACTOR_ID)
+        self.assertEqual(INDEED_ACTOR_ID, "BIeK7ZcYUrdxDgOEQ")
         cliente.actor.return_value.call.assert_called_once_with(
             run_input=entrada,
             max_items=10,
@@ -455,7 +470,7 @@ class EjecutarActorSpainJobsTests(unittest.TestCase):
         with patch.object(apify, "crear_cliente_apify", return_value=cliente):
             resultado = ejecutar_actor_spain_jobs(entrada, max_items=10)
         cliente.actor.assert_called_once_with(SPAIN_JOBS_ACTOR_ID)
-        self.assertEqual(SPAIN_JOBS_ACTOR_ID, "bibian~spain-jobs-scraper")
+        self.assertEqual(SPAIN_JOBS_ACTOR_ID, "pkRL2Qjbb12CMnyBX")
         cliente.actor.return_value.call.assert_called_once_with(
             run_input=entrada,
             max_items=10,
