@@ -20,6 +20,13 @@ from scripts.fuentes.registro import (
 )
 
 
+PERFIL_BUSQUEDA_PRUEBA = {
+    "location": "Madrid",
+    "keywords": ["soporte N1", "helpdesk", "CAU", "Active Directory", "administrador de sistemas"],
+    "max_results_per_source": 10,
+}
+
+
 class RegistroFuentesTests(unittest.TestCase):
     @staticmethod
     def definicion(fuente_id: str) -> DefinicionFuente:
@@ -142,6 +149,7 @@ class AdaptadorInfoJobsTests(unittest.TestCase):
         )
         with (
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=ejecucion) as ejecutar,
+            patch("scripts.fuentes.adaptador_infojobs.cargar_perfil_busqueda", return_value=PERFIL_BUSQUEDA_PRUEBA),
             patch("scripts.fuentes.adaptador_infojobs.normalizar_ofertas_infojobs", return_value=ofertas) as normalizar,
         ):
             recibidas = AdaptadorInfoJobs().ejecutar(contexto)
@@ -194,6 +202,7 @@ class AdaptadorTecnoempleoTests(unittest.TestCase):
         )
         with (
             patch("scripts.fuentes.adaptador_tecnoempleo.cargar_configuracion_tecnoempleo", return_value=config),
+            patch("scripts.fuentes.adaptador_tecnoempleo.cargar_perfil_busqueda", return_value=PERFIL_BUSQUEDA_PRUEBA),
             patch("scripts.fuentes.adaptador_tecnoempleo.ejecutar_actor_tecnoempleo", return_value=ejecucion) as ejecutar,
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as ejecutar_infojobs,
         ):
@@ -278,9 +287,8 @@ class AdaptadorLinkedInTests(unittest.TestCase):
     def test_traduce_perfil_y_ejecuta_solo_linkedin(self) -> None:
         from scripts.fuentes.adaptador_linkedin import AdaptadorLinkedIn
         from scripts.fuentes.configuracion_linkedin import cargar_configuracion_linkedin
-        from scripts.perfil_busqueda import cargar_perfil_busqueda
 
-        perfil = cargar_perfil_busqueda()
+        perfil = PERFIL_BUSQUEDA_PRUEBA
         opciones = cargar_configuracion_linkedin()
         ejecucion = {"run_id": "li-run", "status": "SUCCEEDED", "records": []}
         with (

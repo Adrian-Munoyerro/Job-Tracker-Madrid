@@ -19,6 +19,13 @@ from scripts.persistir_ofertas import PersistenciaError
 from scripts.servicios.busqueda import ResultadoBusqueda
 
 
+PERFIL_BUSQUEDA_PRUEBA = {
+    "location": "Madrid",
+    "keywords": ["soporte N1", "helpdesk", "CAU", "Active Directory", "administrador de sistemas"],
+    "max_results_per_source": 10,
+}
+
+
 def oferta(
     titulo: str = "Helpdesk",
     empresa: str = "Empresa Demo",
@@ -125,6 +132,7 @@ class MainPersistenciaTests(unittest.TestCase):
         salida, errores = StringIO(), StringIO()
         with (
             patch("scripts.servicios.busqueda.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.fuentes.adaptador_infojobs.cargar_perfil_busqueda", return_value=PERFIL_BUSQUEDA_PRUEBA),
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta) as ejecutar,
             patch("scripts.servicios.busqueda.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
             redirect_stdout(salida), redirect_stderr(errores),
@@ -602,6 +610,7 @@ class MainPersistenciaTests(unittest.TestCase):
         }
         with (
             patch("scripts.servicios.busqueda.cargar_configuracion", return_value=configuracion()),
+            patch("scripts.fuentes.adaptador_infojobs.cargar_perfil_busqueda", return_value=PERFIL_BUSQUEDA_PRUEBA),
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=respuesta) as ejecutar,
             patch("scripts.servicios.busqueda.persistir_ofertas", side_effect=lambda ofertas, ruta: self.estado_persistencia(ofertas)) as persistir,
             patch("scripts.fuentes.adaptador_infojobs.normalizar_ofertas_infojobs", wraps=normalizar_ofertas_infojobs) as normalizar,
