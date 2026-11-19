@@ -1,0 +1,26 @@
+{
+  "id": "demo-indeed-001",
+  "title": {"text": "Técnico de soporte IT"},
+  "company": {"name": "Empresa Ficticia"},
+  "location": {"formatted": "Madrid, Madrid"},
+  "urls": {"indeed": "https://es.indeed.com/viewjob?jk=demo-001"},
+  "dates": {"posted": "2026-11-18T10:00:00Z"},
+  "requirements": {
+    "experienceLevel": "Sin experiencia",
+    "qualifications": ["Conocimientos de Windows"],
+    "certifications": []
+  },
+  "classification": {
+    "skills": [{"key": "windows", "label": "Windows"}],
+    "jobType": ["Full-time"]
+  },
+  "workArrangement": {"isRemote": true, "locationType": "Remote"},
+  "salary": {
+    "text": "22.000 € al año",
+    "min": 22000,
+    "max": 22000,
+    "currency": "EUR",
+    "period": "YEAR"
+  },
+  "description": {"text": "Descripción ficticia para pruebas."}
+}

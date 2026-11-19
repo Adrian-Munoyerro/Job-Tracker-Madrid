@@ -60,7 +60,7 @@ deben proporcionarse juntos.
   --excel-salida "salida\Seguimiento.xlsx"
 ```
 
-Las fuentes implementadas son `json`, `infojobs`, `tecnoempleo` y `linkedin`. Se pueden seleccionar varias con
+Las fuentes implementadas son `json`, `infojobs`, `tecnoempleo`, `linkedin` e `indeed`. Se pueden seleccionar varias con
 `--fuentes`; si se omite, se conserva JSON como valor predeterminado. `--ofertas` solo se
 permite si se selecciona JSON:
 
@@ -71,9 +71,10 @@ permite si se selecciona JSON:
 .\.venv\Scripts\python.exe -m scripts.main --fuentes json,tecnoempleo --confirm-run
 .\.venv\Scripts\python.exe -m scripts.main --fuentes tecnoempleo --confirm-run
 .\.venv\Scripts\python.exe -m scripts.main --fuentes linkedin --confirm-run
+.\.venv\Scripts\python.exe -m scripts.main --fuentes indeed --confirm-run
 ```
 
-InfoJobs, Tecnoempleo y LinkedIn utilizan Actors de Apify que pueden generar cargos. Solo se ejecutan
+InfoJobs, Tecnoempleo, LinkedIn e Indeed utilizan Actors de Apify que pueden generar cargos. Solo se ejecutan
 cuando se seleccionan y se proporciona `--confirm-run`; registrar una fuente no la ejecuta.
 JSON local no consume una plaza del límite de cinco conectores externos. `--source json` y
 `--source apify-infojobs` continúan disponibles temporalmente para compatibilidad, pero no se
@@ -139,7 +140,7 @@ frases en una ejecución con máximo total. No se lanzan ejecuciones independien
 clave. La plantilla Tecnoempleo conserva solo opciones propias del proveedor; los términos,
 ubicación y máximo se toman del perfil común.
 
-Para seleccionar las tres fuentes externas:
+Para seleccionar las cuatro fuentes externas:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs,tecnoempleo,linkedin --confirm-run
@@ -157,7 +158,7 @@ muestran las ofertas guardadas y su clasificación según la configuración vige
 los adaptadores realmente registrados; se seleccionan de forma independiente y solo se ejecutan
 los marcados. La búsqueda se ejecuta en un hilo de I/O para mantener la interfaz disponible.
 
-InfoJobs, Tecnoempleo y LinkedIn mediante Apify pueden generar costes. Al seleccionar cualquiera, la interfaz
+InfoJobs, Tecnoempleo, LinkedIn e Indeed mediante Apify pueden generar costes. Al seleccionar cualquiera, la interfaz
 requiere confirmación explícita en un diálogo que informa del uso externo y de los posibles cargos.
 Cancelar no llama a ninguna fuente. JSON local no requiere esa confirmación. La interfaz no modifica Excel salvo que
 se conecten expresamente las rutas Excel al servicio; esta página no ofrece esa opción.
@@ -211,3 +212,15 @@ Crear una herramienta reproducible que cualquier persona pueda configurar y util
 ---
 
 Proyecto personal de aprendizaje y automatización.
+
+### Indeed
+
+Indeed se registra con el ID `indeed` y utiliza exclusivamente el Actor [`kaix/indeed-scraper`](https://apify.com/kaix/indeed-scraper). Ejemplo de ejecución, que requiere confirmación explícita y puede generar cargos:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.main --fuentes indeed --confirm-run
+```
+
+La consulta avanzada `title:("..." or "...")` se construye a partir de las palabras clave del perfil común en un único run; ubicación y máximo también proceden de ese perfil. `config/indeed.example.json` contiene las opciones específicas del proveedor (España, siete días, orden por fecha, modo básico, radio de 25 km y proxy Apify activado). `config/indeed.json` permite un override local y está excluido de Git. El máximo de diez resultados es global por ejecución.
+
+La documentación del Actor indica un precio por resultado; el coste final puede incluir además el consumo de plataforma y el proxy. Revisa la [página del Actor](https://apify.com/kaix/indeed-scraper) antes de autorizar una ejecución. El adaptador mapea solo campos estructurados y conserva los detalles salariales sin inferir modalidad cuando el resultado no la especifica.

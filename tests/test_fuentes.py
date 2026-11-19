@@ -28,7 +28,7 @@ class RegistroFuentesTests(unittest.TestCase):
         )
 
     def test_registro_inicial_contiene_solo_fuentes_implementadas(self) -> None:
-        self.assertEqual(REGISTRO_FUENTES.ids, ("json", "infojobs", "tecnoempleo", "linkedin"))
+        self.assertEqual(REGISTRO_FUENTES.ids, ("json", "infojobs", "tecnoempleo", "linkedin", "indeed"))
         infojobs = REGISTRO_FUENTES.obtener("infojobs")
         self.assertTrue(infojobs.requiere_confirmacion)
         self.assertTrue(infojobs.puede_tener_coste)
@@ -40,6 +40,10 @@ class RegistroFuentesTests(unittest.TestCase):
         self.assertTrue(linkedin.es_externa)
         self.assertTrue(linkedin.requiere_confirmacion)
         self.assertTrue(linkedin.puede_tener_coste)
+        indeed = REGISTRO_FUENTES.obtener("indeed")
+        self.assertTrue(indeed.es_externa)
+        self.assertTrue(indeed.requiere_confirmacion)
+        self.assertTrue(indeed.puede_tener_coste)
         self.assertFalse(REGISTRO_FUENTES.obtener("json").es_externa)
 
     def test_limite_de_cinco_fuentes(self) -> None:

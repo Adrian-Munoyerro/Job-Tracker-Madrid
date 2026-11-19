@@ -10,6 +10,7 @@ config/config.json
 config/busqueda.json
 config/linkedin.json
 config/tecnoempleo.json
+config/indeed.json
 data/
 backups/
 salida/

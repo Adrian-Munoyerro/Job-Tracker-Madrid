@@ -1,0 +1,11 @@
+{
+  "country": "ES",
+  "fromDays": "7",
+  "sort": "date",
+  "searchMode": "basic",
+  "radius": "25",
+  "radiusUnit": "km",
+  "proxyConfig": {
+    "useApifyProxy": true
+  }
+}

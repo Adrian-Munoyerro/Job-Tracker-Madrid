@@ -784,5 +784,40 @@ class MainLinkedInSelectionTests(unittest.TestCase):
         self.assertTrue(servicio.call_args.kwargs["confirm_run"])
 
 
+class MainIndeedSelectionTests(unittest.TestCase):
+    def test_indeed_se_selecciona_por_registro_y_requiere_confirmacion(self) -> None:
+        with (
+            patch(
+                "scripts.main.ejecutar_busqueda",
+                return_value=ResultadoBusqueda(
+                    estado="error", codigo_salida=2,
+                    error="Indeed requiere confirmación explícita con --confirm-run.",
+                ),
+            ) as servicio,
+            patch("scripts.fuentes.adaptador_indeed.ejecutar_actor_indeed") as ejecutar_actor,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            codigo = main(["--fuentes", "indeed"])
+        self.assertEqual(codigo, 2)
+        self.assertEqual(servicio.call_args.kwargs["fuentes"], ("indeed",))
+        self.assertFalse(servicio.call_args.kwargs["confirm_run"])
+        ejecutar_actor.assert_not_called()
+
+    def test_indeed_confirmado_se_reenvia_al_servicio(self) -> None:
+        with (
+            patch(
+                "scripts.main.ejecutar_busqueda",
+                return_value=ResultadoBusqueda(estado="exito", codigo_salida=0),
+            ) as servicio,
+            redirect_stdout(StringIO()),
+            redirect_stderr(StringIO()),
+        ):
+            codigo = main(["--fuentes", "indeed", "--confirm-run"])
+        self.assertEqual(codigo, 0)
+        self.assertEqual(servicio.call_args.kwargs["fuentes"], ("indeed",))
+        self.assertTrue(servicio.call_args.kwargs["confirm_run"])
+
+
 if __name__ == "__main__":
     unittest.main()

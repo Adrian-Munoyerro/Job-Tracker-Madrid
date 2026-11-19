@@ -95,6 +95,8 @@ class WebDataTests(unittest.TestCase):
         self.assertTrue(por_id["tecnoempleo"].requiere_confirmacion)
         self.assertTrue(por_id["linkedin"].puede_tener_coste)
         self.assertTrue(por_id["linkedin"].requiere_confirmacion)
+        self.assertTrue(por_id["indeed"].puede_tener_coste)
+        self.assertTrue(por_id["indeed"].requiere_confirmacion)
         self.assertTrue(all(fuente.descripcion for fuente in fuentes))
         self.assertLessEqual(len(fuentes), 5)
 

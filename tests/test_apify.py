@@ -16,6 +16,7 @@ from scripts.fuentes.apify import (
     ACTOR_STORE_ID,
     TECNOEMPLEO_ACTOR_ID,
     LINKEDIN_ACTOR_ID,
+    INDEED_ACTOR_ID,
     ApifyConfigurationError,
     ApifyConnectionError,
     ApifyRunError,
@@ -24,6 +25,7 @@ from scripts.fuentes.apify import (
     ejecutar_actor_infojobs,
     ejecutar_actor_tecnoempleo,
     ejecutar_actor_linkedin,
+    ejecutar_actor_indeed,
 )
 from scripts.comprobar_apify import main as main_comprobar_apify
 
@@ -406,6 +408,37 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
             with self.assertRaisesRegex(ApifyRunError, "estado FAILED"):
                 ejecutar_actor_linkedin({"limit": 10}, max_items=10)
         cliente.dataset.assert_not_called()
+
+
+class EjecutarActorIndeedTests(unittest.TestCase):
+    def test_ejecuta_actor_indeed_y_limita_dataset(self) -> None:
+        cliente = Mock()
+        cliente.actor.return_value.call.return_value = {
+            "id": "indeed-run", "status": "SUCCEEDED", "default_dataset_id": "indeed-dataset"
+        }
+        registros = [{"id": f"demo-{indice}"} for indice in range(10)]
+        cliente.dataset.return_value.iterate_items.return_value = iter(registros)
+        entrada = {"keyword": 'title:("helpdesk" or "CAU")', "country": "ES", "maxItems": 10}
+        with patch.object(apify, "crear_cliente_apify", return_value=cliente):
+            resultado = ejecutar_actor_indeed(entrada, max_items=10)
+        cliente.actor.assert_called_once_with(INDEED_ACTOR_ID)
+        cliente.actor.return_value.call.assert_called_once_with(
+            run_input=entrada,
+            max_items=10,
+            run_timeout=timedelta(minutes=4),
+            wait_duration=timedelta(minutes=5),
+        )
+        cliente.dataset.assert_called_once_with("indeed-dataset")
+        cliente.dataset.return_value.iterate_items.assert_called_once_with(limit=10)
+        self.assertEqual(resultado["records"], registros)
+
+    def test_rechaza_limite_inconsistente_y_fallo_sin_otro_actor(self) -> None:
+        with patch.object(apify, "crear_cliente_apify") as crear:
+            with self.assertRaisesRegex(ValueError, "coincidir"):
+                ejecutar_actor_indeed({"maxItems": 9}, max_items=10)
+            with self.assertRaisesRegex(ValueError, "entre 1 y 10"):
+                ejecutar_actor_indeed({"maxItems": 11}, max_items=11)
+        crear.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

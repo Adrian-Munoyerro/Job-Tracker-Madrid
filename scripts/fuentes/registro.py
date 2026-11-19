@@ -117,6 +117,11 @@ def _crear_registro_predeterminado() -> RegistroFuentes:
 
         return AdaptadorLinkedIn()
 
+    def crear_adaptador_indeed() -> AdaptadorFuente:
+        from scripts.fuentes.adaptador_indeed import AdaptadorIndeed
+
+        return AdaptadorIndeed()
+
     return RegistroFuentes(
         (
             DefinicionFuente(
@@ -148,6 +153,15 @@ def _crear_registro_predeterminado() -> RegistroFuentes:
                 nombre="LinkedIn mediante Apify",
                 crear_adaptador=crear_adaptador_linkedin,
                 descripcion="Busca ofertas en LinkedIn mediante un Actor de Apify; requiere confirmación y puede generar costes.",
+                requiere_confirmacion=True,
+                puede_tener_coste=True,
+                es_externa=True,
+            ),
+            DefinicionFuente(
+                fuente_id="indeed",
+                nombre="Indeed mediante Apify",
+                crear_adaptador=crear_adaptador_indeed,
+                descripcion="Busca ofertas en Indeed mediante el Actor de Apify; requiere confirmación y puede generar costes.",
                 requiere_confirmacion=True,
                 puede_tener_coste=True,
                 es_externa=True,
