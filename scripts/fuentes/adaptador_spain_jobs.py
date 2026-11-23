@@ -15,6 +15,7 @@ from scripts.fuentes.configuracion_spain_jobs import (
     cargar_configuracion_spain_jobs,
 )
 from scripts.fuentes.contratos import ContextoFuente, ErrorAdaptadorFuente, Oferta
+from scripts.fuentes.diagnosticos import diagnosticar_excepcion
 from scripts.fuentes.spain_jobs import SpainJobsDataError, normalizar_ofertas_spain_jobs
 
 
@@ -39,19 +40,37 @@ class AdaptadorSpainJobs:
             configuracion = cargar_configuracion_spain_jobs()
         except ConfiguracionSpainJobsError as error:
             raise ErrorAdaptadorFuente(
-                f"No se pudo cargar la configuración Spain Jobs: {error}"
+                "No se pudo cargar la configuración Spain Jobs.",
+                diagnostico=diagnosticar_excepcion(error, "source_config"),
             ) from error
 
-        run_input = construir_entrada_spain_jobs(configuracion)
+        try:
+            run_input = construir_entrada_spain_jobs(configuracion)
+        except Exception as error:
+            raise ErrorAdaptadorFuente(
+                "No se pudo validar el input de Spain Jobs.",
+                diagnostico=diagnosticar_excepcion(error, "input_validation"),
+            ) from error
         try:
             ejecucion: dict[str, Any] = ejecutar_actor_spain_jobs(
                 run_input, max_items=configuracion["maxItems"]
             )
-        except (ApifyConfigurationError, ApifyRunError) as error:
-            raise ErrorAdaptadorFuente(str(error)) from error
+        except ApifyRunError as error:
+            raise ErrorAdaptadorFuente(
+                str(error),
+                diagnostico=error.diagnostico or diagnosticar_excepcion(error, "actor_call"),
+            ) from error
+        except ApifyConfigurationError as error:
+            raise ErrorAdaptadorFuente(
+                "No se pudo configurar el cliente de Apify.",
+                diagnostico=diagnosticar_excepcion(error, "client_creation"),
+            ) from error
         except Exception as error:
             raise ErrorAdaptadorFuente(
-                "No se pudo completar la ejecución de Spain Jobs Scraper."
+                "No se pudo completar Spain Jobs Scraper.",
+                diagnostico=getattr(error, "diagnostico", None) or diagnosticar_excepcion(
+                    error, "input_validation" if isinstance(error, ValueError) else "actor_call"
+                ),
             ) from error
 
         registros = ejecucion.get("records")
@@ -64,7 +83,10 @@ class AdaptadorSpainJobs:
             or status != "SUCCEEDED"
         ):
             raise ErrorAdaptadorFuente(
-                "La respuesta de ejecución Spain Jobs no es válida."
+                "La respuesta de ejecución Spain Jobs no es válida.",
+                diagnostico=diagnosticar_excepcion(
+                    ValueError(), "run_response", estado_actor=status, run_id=run_id
+                ),
             )
         if contexto.notificar_ejecucion is not None:
             contexto.notificar_ejecucion(
@@ -78,5 +100,15 @@ class AdaptadorSpainJobs:
             )
         except SpainJobsDataError as error:
             raise ErrorAdaptadorFuente(
-                f"No se pudieron normalizar ofertas Spain Jobs: {error}"
+                "No se pudieron normalizar ofertas Spain Jobs.",
+                diagnostico=diagnosticar_excepcion(
+                    error, "result_normalization", estado_actor=status, run_id=run_id
+                ),
+            ) from error
+        except Exception as error:
+            raise ErrorAdaptadorFuente(
+                "No se pudieron procesar los resultados de Spain Jobs.",
+                diagnostico=diagnosticar_excepcion(
+                    error, "result_normalization", estado_actor=status, run_id=run_id
+                ),
             ) from error

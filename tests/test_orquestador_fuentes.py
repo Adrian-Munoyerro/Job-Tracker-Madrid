@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from scripts.fuentes.contratos import ContextoFuente, ErrorAdaptadorFuente
+from scripts.fuentes.diagnosticos import diagnosticar_excepcion
 from scripts.fuentes.orquestador import orquestar_fuentes
 from scripts.fuentes.registro import DefinicionFuente, ErrorRegistroFuentes, RegistroFuentes
 
@@ -33,6 +34,25 @@ class AdaptadorFalso:
 
 
 class OrquestadorFuentesTests(unittest.TestCase):
+    def test_notifica_diagnostico_estructurado_al_fallar_una_fuente(self) -> None:
+        error_original = RuntimeError("token=privado; cabecera Authorization=privada")
+        error_original.status_code = 502  # type: ignore[attr-defined]
+        diagnostico = diagnosticar_excepcion(
+            error_original, "actor_call", run_id="run-safe-123"
+        )
+        adapter = AdaptadorFalso(
+            error=ErrorAdaptadorFuente("Error controlado", diagnostico=diagnostico)
+        )
+        recibidos = []
+        registro = RegistroFuentes((DefinicionFuente("linkedin", "LinkedIn", lambda: adapter),))
+
+        resultado = orquestar_fuentes(
+            ("linkedin",), ContextoFuente(notificar_error=lambda fuente, dato: recibidos.append((fuente, dato))), registro
+        )
+
+        self.assertEqual(resultado.fuentes[0].estado, "error")
+        self.assertEqual(recibidos, [("linkedin", diagnostico)])
+
     def test_ejecuta_unicamente_las_fuentes_seleccionadas_en_orden(self) -> None:
         creados: list[str] = []
         adapters = {key: AdaptadorFalso([oferta_prueba(key)]) for key in ("a", "b", "c")}

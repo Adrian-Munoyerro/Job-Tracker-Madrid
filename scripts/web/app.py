@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from functools import partial
+import sys
 import threading
 from typing import Any, Callable, Mapping, Sequence
 
@@ -19,6 +20,7 @@ from scripts.decisiones_ofertas import (
 )
 from scripts.filtrar_ofertas import filtrar_ofertas
 from scripts.fuentes.registro import REGISTRO_FUENTES, DefinicionFuente
+from scripts.fuentes.diagnosticos import DiagnosticoTecnicoFuente, formatear_diagnostico_fuente
 from scripts.historial_ejecuciones import HistorialEjecucionesError, consultar_ejecuciones
 from scripts.servicios.busqueda import ResultadoBusqueda, ejecutar_busqueda
 from scripts.web.demo_data import obtener_datos_demo
@@ -91,6 +93,14 @@ def _formatear_duracion(duracion: object) -> str:
     if isinstance(duracion, (int, float)) and not isinstance(duracion, bool):
         return f"{duracion:.1f} s"
     return "Duración no disponible"
+
+
+def _registrar_diagnostico_terminal(
+    fuente_id: str,
+    diagnostico: DiagnosticoTecnicoFuente,
+) -> None:
+    """Print only allowlisted diagnostic fields and flush stderr immediately."""
+    print(formatear_diagnostico_fuente(fuente_id, diagnostico), file=sys.stderr, flush=True)
 
 
 def construir_modelo_dashboard(
@@ -187,6 +197,7 @@ async def ejecutar_busqueda_desde_ui(
     runner: Callable[..., ResultadoBusqueda] | None = None,
     io_bound: Callable[..., Any] | None = None,
     on_progress: Callable[[str, Mapping[str, Any]], None] | None = None,
+    on_error: Callable[[str, DiagnosticoTecnicoFuente], None] | None = None,
 ) -> dict[str, Any]:
     """Lanza el servicio en un hilo de I/O y evita búsquedas concurrentes."""
     ids = tuple(fuentes)
@@ -217,6 +228,7 @@ async def ejecutar_busqueda_desde_ui(
                 fuentes=ids,
                 confirm_run=confirm_run,
                 notificar_ejecucion=on_progress,
+                notificar_error=on_error,
             )
         )
         resumen = {
@@ -432,6 +444,7 @@ def _render_fuentes() -> None:
                 seleccion,
                 confirm_run=confirmada,
                 on_progress=notificar,
+                on_error=_registrar_diagnostico_terminal,
             )
             resultado = respuesta.get("resultado")
             if resultado is None:

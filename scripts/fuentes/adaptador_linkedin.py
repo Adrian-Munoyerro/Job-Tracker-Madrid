@@ -11,6 +11,7 @@ from scripts.fuentes.configuracion_linkedin import (
     cargar_configuracion_linkedin,
 )
 from scripts.fuentes.contratos import ContextoFuente, ErrorAdaptadorFuente, Oferta
+from scripts.fuentes.diagnosticos import diagnosticar_excepcion
 from scripts.fuentes.linkedin import LinkedInDataError, normalizar_ofertas_linkedin
 from scripts.perfil_busqueda import PerfilBusquedaError, cargar_perfil_busqueda
 
@@ -41,18 +42,46 @@ class AdaptadorLinkedIn:
             raise ErrorAdaptadorFuente("LinkedIn requiere confirmación explícita con --confirm-run.")
         try:
             perfil = cargar_perfil_busqueda()
+        except PerfilBusquedaError as error:
+            raise ErrorAdaptadorFuente(
+                "No se pudo cargar el perfil de búsqueda.",
+                diagnostico=diagnosticar_excepcion(error, "profile_load"),
+            ) from error
+        try:
             configuracion = cargar_configuracion_linkedin()
-        except (PerfilBusquedaError, ConfiguracionLinkedInError) as error:
-            raise ErrorAdaptadorFuente(f"No se pudo cargar la configuración de LinkedIn: {error}") from error
-        entrada = construir_entrada_linkedin(perfil, configuracion)
+        except ConfiguracionLinkedInError as error:
+            raise ErrorAdaptadorFuente(
+                "No se pudo cargar la configuración de LinkedIn.",
+                diagnostico=diagnosticar_excepcion(error, "source_config"),
+            ) from error
+        try:
+            entrada = construir_entrada_linkedin(perfil, configuracion)
+        except Exception as error:
+            raise ErrorAdaptadorFuente(
+                "No se pudo validar el input de LinkedIn.",
+                diagnostico=diagnosticar_excepcion(error, "input_validation"),
+            ) from error
         try:
             ejecucion: dict[str, Any] = ejecutar_actor_linkedin(
                 entrada, max_items=perfil["max_results_per_source"]
             )
-        except (ApifyConfigurationError, ApifyRunError) as error:
-            raise ErrorAdaptadorFuente(str(error)) from error
+        except ApifyRunError as error:
+            raise ErrorAdaptadorFuente(
+                str(error),
+                diagnostico=error.diagnostico or diagnosticar_excepcion(error, "actor_call"),
+            ) from error
+        except ApifyConfigurationError as error:
+            raise ErrorAdaptadorFuente(
+                "No se pudo configurar el cliente de Apify.",
+                diagnostico=diagnosticar_excepcion(error, "client_creation"),
+            ) from error
         except Exception as error:
-            raise ErrorAdaptadorFuente("No se pudo completar la ejecución de LinkedIn.") from error
+            raise ErrorAdaptadorFuente(
+                "No se pudo completar LinkedIn.",
+                diagnostico=getattr(error, "diagnostico", None) or diagnosticar_excepcion(
+                    error, "input_validation" if isinstance(error, ValueError) else "actor_call"
+                ),
+            ) from error
 
         registros = ejecucion.get("records")
         run_id = ejecucion.get("run_id")
@@ -62,7 +91,10 @@ class AdaptadorLinkedIn:
             estado = status if isinstance(status, str) and status in estados_validos else "desconocido"
             raise ErrorAdaptadorFuente(
                 "La respuesta de ejecución de LinkedIn no es válida. "
-                f"Diagnóstico técnico Apify: fase=run_response; tipo=InvalidRunResponse; estado={estado}"
+                f"Diagnóstico técnico Apify: fase=run_response; tipo=InvalidRunResponse; estado={estado}",
+                diagnostico=diagnosticar_excepcion(
+                    ValueError(), "run_response", estado_actor=status, run_id=run_id
+                ),
             )
         if contexto.notificar_ejecucion is not None:
             contexto.notificar_ejecucion(
@@ -76,5 +108,15 @@ class AdaptadorLinkedIn:
         except LinkedInDataError as error:
             raise ErrorAdaptadorFuente(
                 "No se pudieron normalizar ofertas de LinkedIn. "
-                f"Diagnóstico técnico Apify: fase=record_normalization; tipo={type(error).__name__}"
+                f"Diagnóstico técnico Apify: fase=record_normalization; tipo={type(error).__name__}",
+                diagnostico=diagnosticar_excepcion(
+                    error, "result_normalization", estado_actor=status, run_id=run_id
+                ),
+            ) from error
+        except Exception as error:
+            raise ErrorAdaptadorFuente(
+                "No se pudieron procesar los resultados de LinkedIn.",
+                diagnostico=diagnosticar_excepcion(
+                    error, "result_normalization", estado_actor=status, run_id=run_id
+                ),
             ) from error

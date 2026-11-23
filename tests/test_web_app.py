@@ -1,7 +1,7 @@
 """Pruebas de la capa web sin levantar NiceGUI ni contactar fuentes externas."""
 
 import asyncio
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 import io
 from pathlib import Path
 import tempfile
@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 
 from scripts.web import app as web_app
 from scripts.historial_ejecuciones import consultar_ejecuciones, registrar_ejecucion
+from scripts.fuentes.diagnosticos import diagnosticar_excepcion
 
 
 def resultado_busqueda(estado="exito", *, imported=None, error=None, fuentes=None, run_id=None):
@@ -206,6 +207,38 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(response["estado"], "exito")
         self.assertEqual(runner.call_args.kwargs["fuentes"], ("infojobs",))
         self.assertTrue(runner.call_args.kwargs["confirm_run"])
+
+    async def test_pasa_callback_de_error_al_servicio(self):
+        runner = Mock(return_value=resultado_busqueda("error", error="fallo"))
+        callback = Mock()
+        await web_app.ejecutar_busqueda_desde_ui(
+            ["linkedin"], confirm_run=True, runner=runner,
+            io_bound=self._inline_io, on_error=callback,
+        )
+        self.assertIs(runner.call_args.kwargs["notificar_error"], callback)
+
+    async def test_diagnostico_seguro_se_escribe_en_stderr_y_se_vacia(self):
+        class ErrorHTTP(Exception):
+            status_code = 403
+
+        error_original = ErrorHTTP("body=privado token=secreto")
+        error_original.headers = {"Authorization": "secreto"}  # type: ignore[attr-defined]
+        diagnostico = diagnosticar_excepcion(
+            error_original, "actor_call", estado_actor="FAILED", run_id="run-safe-123"
+        )
+        salida = io.StringIO()
+        with redirect_stderr(salida):
+            web_app._registrar_diagnostico_terminal("linkedin", diagnostico)
+        texto = salida.getvalue()
+        self.assertIn("fuente=linkedin", texto)
+        self.assertIn("fase=actor_call", texto)
+        self.assertIn("tipo=ErrorHTTP", texto)
+        self.assertIn("http=403", texto)
+        self.assertIn("estado=FAILED", texto)
+        self.assertIn("run_id=run-safe-123", texto)
+        self.assertNotIn("privado", texto)
+        self.assertNotIn("secreto", texto)
+        self.assertNotIn("Authorization", texto)
 
     async def test_informa_resultado_parcial_y_fallo_completo(self):
         parcial = await web_app.ejecutar_busqueda_desde_ui(

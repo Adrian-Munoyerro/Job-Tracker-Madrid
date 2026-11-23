@@ -12,6 +12,11 @@ from apify_client.errors import ApifyApiError, ForbiddenError, NotFoundError, Un
 from dotenv import load_dotenv
 
 from scripts.fuentes.configuracion_tecnoempleo import MAX_RESULTADOS_TECNOEMPLEO
+from scripts.fuentes.diagnosticos import (
+    DiagnosticoTecnicoFuente,
+    diagnosticar_excepcion,
+    formatear_diagnostico_fuente,
+)
 
 ACTOR_ID = "HlGZYxGXm8F3553Ji"
 ACTOR_STORE_ID = "igolaizola/infojobs-scraper"
@@ -37,19 +42,39 @@ class ApifyConnectionError(RuntimeError):
 _ESTADOS_APIFY = {"READY", "RUNNING", "SUCCEEDED", "FAILED", "TIMED-OUT", "ABORTING", "ABORTED"}
 
 
-def _diagnostico_tecnico(error: BaseException, fase: str, *, estado: object = None) -> str:
+def _diagnostico_tecnico(
+    error: BaseException,
+    fase: str,
+    *,
+    estado: object = None,
+    run_id: object = None,
+) -> str:
     """Return a safe allowlist summary without exception text."""
-    partes = [f"fase={fase}", f"tipo={type(error).__name__}"]
-    codigo_http = getattr(error, "status_code", None)
-    if type(codigo_http) is int and 100 <= codigo_http <= 599:
-        partes.append(f"http={codigo_http}")
-    if isinstance(estado, str) and estado in _ESTADOS_APIFY:
-        partes.append(f"estado={estado}")
-    return "Apify diagnostic: " + "; ".join(partes)
+    diagnostico = diagnosticar_excepcion(
+        error, fase, estado_actor=estado, run_id=run_id
+    )
+    return formatear_diagnostico_fuente("apify", diagnostico)
 
 
 class ApifyRunError(RuntimeError):
-    """Indica que la ejecución o la lectura de resultados del Actor falló."""
+    """Error seguro de ejecucion o lectura de resultados del Actor."""
+
+    def __init__(
+        self,
+        mensaje: str = "",
+        *,
+        diagnostico: DiagnosticoTecnicoFuente | None = None,
+    ) -> None:
+        super().__init__(mensaje)
+        self.diagnostico = diagnostico
+
+
+class ApifyInputError(ValueError):
+    """Invalid input with safe local diagnostic metadata."""
+
+    def __init__(self, mensaje: str) -> None:
+        super().__init__(mensaje)
+        self.diagnostico = diagnosticar_excepcion(self, "input_validation")
 
 
 def crear_cliente_apify() -> ApifyClient:
@@ -154,11 +179,19 @@ def _ejecutar_actor(
 ) -> dict[str, Any]:
     """Ejecuta el Actor indicado y devuelve únicamente un resumen y su dataset."""
     if isinstance(max_items, bool) or not isinstance(max_items, int) or max_items <= 0:
-        raise ValueError("max_items debe ser un entero positivo.")
+        raise ApifyInputError("max_items debe ser un entero positivo.")
     if not isinstance(run_input, dict):
-        raise ValueError("run_input debe ser un diccionario.")
+        raise ApifyInputError("run_input debe ser un diccionario.")
 
-    cliente = crear_cliente_apify()
+    try:
+        cliente = crear_cliente_apify()
+    except Exception as error:
+        diagnostico = diagnosticar_excepcion(error, "client_creation")
+        raise ApifyRunError(
+            "No se pudo crear el cliente de Apify. "
+            f"({_diagnostico_tecnico(error, 'client_creation')})",
+            diagnostico=diagnostico,
+        ) from error
     try:
         run = cliente.actor(actor_id).call(
             run_input=run_input,
@@ -167,21 +200,29 @@ def _ejecutar_actor(
             wait_duration=timedelta(minutes=5),
         )
     except ApifyApiError as error:
+        run_id_error = getattr(error, "run_id", None)
+        diagnostico = diagnosticar_excepcion(error, "actor_call", run_id=run_id_error)
         raise ApifyRunError(
             f"{_resumir_error_apify(error, 'la ejecución del Actor')} "
-            f"({_diagnostico_tecnico(error, 'actor_call')})"
+            f"({_diagnostico_tecnico(error, 'actor_call', run_id=run_id_error)})",
+            diagnostico=diagnostico,
         ) from error
     except Exception as error:
+        run_id_error = getattr(error, "run_id", None)
+        diagnostico = diagnosticar_excepcion(error, "actor_call", run_id=run_id_error)
         raise ApifyRunError(
             "No se pudo completar la ejecución del Actor por un error de conexión. "
-            f"({_diagnostico_tecnico(error, 'actor_call')})"
+            f"({_diagnostico_tecnico(error, 'actor_call', run_id=run_id_error)})",
+            diagnostico=diagnostico,
         ) from error
 
     if run is None:
         error = ApifyRunError()
+        diagnostico = diagnosticar_excepcion(error, "run_response")
         raise ApifyRunError(
             "Apify no devolvió información de la ejecución del Actor. "
-            f"({_diagnostico_tecnico(error, 'run_response')})"
+            f"({_diagnostico_tecnico(error, 'run_response')})",
+            diagnostico=diagnostico,
         )
 
     run_id = _leer_metadato(run, "id")
@@ -189,40 +230,61 @@ def _ejecutar_actor(
     dataset_id = _leer_metadato(run, "default_dataset_id")
     if not isinstance(run_id, str) or not run_id.strip():
         error = ApifyRunError()
+        diagnostico = diagnosticar_excepcion(error, "run_response")
         raise ApifyRunError(
             "La ejecución no incluye un identificador válido. "
-            f"({_diagnostico_tecnico(error, 'run_response')})"
+            f"({_diagnostico_tecnico(error, 'run_response')})",
+            diagnostico=diagnostico,
         )
     if not isinstance(status, str) or not status.strip():
         error = ApifyRunError()
+        diagnostico = diagnosticar_excepcion(error, "run_response")
         raise ApifyRunError(
             "La ejecución no incluye un estado final válido. "
-            f"({_diagnostico_tecnico(error, 'run_response')})"
+            f"({_diagnostico_tecnico(error, 'run_response')})",
+            diagnostico=diagnostico,
         )
     if status != "SUCCEEDED":
         estado_seguro = status if isinstance(status, str) and status in _ESTADOS_APIFY else None
+        error = ApifyRunError()
+        diagnostico = diagnosticar_excepcion(
+            error, "run_status", estado_actor=estado_seguro, run_id=run_id
+        )
         raise ApifyRunError(
             f"La ejecución del Actor terminó con estado {estado_seguro or 'desconocido'}. "
-            f"({_diagnostico_tecnico(ApifyRunError(), 'run_status', estado=estado_seguro)})"
+            f"({_diagnostico_tecnico(error, 'run_status', estado=estado_seguro, run_id=run_id)})",
+            diagnostico=diagnostico,
         )
     if not isinstance(dataset_id, str) or not dataset_id.strip():
         error = ApifyRunError()
+        diagnostico = diagnosticar_excepcion(
+            error, "run_response", estado_actor=status, run_id=run_id
+        )
         raise ApifyRunError(
             "La ejecución finalizó sin un dataset de resultados. "
-            f"({_diagnostico_tecnico(error, 'run_response', estado=status)})"
+            f"({_diagnostico_tecnico(error, 'run_response', estado=status, run_id=run_id)})",
+            diagnostico=diagnostico,
         )
 
     try:
         registros = list(cliente.dataset(dataset_id).iterate_items(limit=max_items))
     except ApifyApiError as error:
+        diagnostico = diagnosticar_excepcion(
+            error, "dataset_read", estado_actor=status, run_id=run_id
+        )
         raise ApifyRunError(
             f"{_resumir_error_apify(error, 'la lectura del dataset')} "
-            f"({_diagnostico_tecnico(error, 'dataset_read')})"
+            f"({_diagnostico_tecnico(error, 'dataset_read', estado=status, run_id=run_id)})",
+            diagnostico=diagnostico,
         ) from error
     except Exception as error:
+        diagnostico = diagnosticar_excepcion(
+            error, "dataset_read", estado_actor=status, run_id=run_id
+        )
         raise ApifyRunError(
             "No se pudieron recuperar los resultados del dataset. "
-            f"({_diagnostico_tecnico(error, 'dataset_read')})"
+            f"({_diagnostico_tecnico(error, 'dataset_read', estado=status, run_id=run_id)})",
+            diagnostico=diagnostico,
         ) from error
 
     return {
@@ -250,16 +312,16 @@ def ejecutar_actor_tecnoempleo(
     un tope monetario de Apify porque su precio se calcula por resultado.
     """
     if isinstance(max_items, bool) or not isinstance(max_items, int):
-        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+        raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
     if not 1 <= max_items <= MAX_RESULTADOS_TECNOEMPLEO:
-        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+        raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
     if not isinstance(run_input, dict):
-        raise ValueError("run_input debe ser un diccionario.")
+        raise ApifyInputError("run_input debe ser un diccionario.")
     max_results = run_input.get("maxResults")
     if isinstance(max_results, bool) or not isinstance(max_results, int):
-        raise ValueError("run_input debe incluir un maxResults entero.")
+        raise ApifyInputError("run_input debe incluir un maxResults entero.")
     if max_results != max_items:
-        raise ValueError("maxResults debe coincidir con el límite de ejecución.")
+        raise ApifyInputError("maxResults debe coincidir con el límite de ejecución.")
     return _ejecutar_actor(TECNOEMPLEO_ACTOR_ID, run_input, max_items)
 
 
@@ -268,11 +330,11 @@ def ejecutar_actor_linkedin(
 ) -> dict[str, Any]:
     """Ejecuta exclusivamente LinkedIn y limita coste/dataset a diez items."""
     if isinstance(max_items, bool) or not isinstance(max_items, int):
-        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+        raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
     if not 1 <= max_items <= 10:
-        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+        raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
     if not isinstance(run_input, dict) or run_input.get("limit") != max_items:
-        raise ValueError("limit debe coincidir con el límite de ejecución.")
+        raise ApifyInputError("limit debe coincidir con el límite de ejecución.")
     return _ejecutar_actor(LINKEDIN_ACTOR_ID, run_input, max_items)
 
 
@@ -281,11 +343,11 @@ def ejecutar_actor_indeed(
 ) -> dict[str, Any]:
     """Ejecuta exclusivamente Indeed, con un máximo global de diez resultados."""
     if isinstance(max_items, bool) or not isinstance(max_items, int):
-        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+        raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
     if not 1 <= max_items <= 10:
-        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+        raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
     if not isinstance(run_input, dict) or run_input.get("maxItems") != max_items:
-        raise ValueError("maxItems debe coincidir con el límite de ejecución.")
+        raise ApifyInputError("maxItems debe coincidir con el límite de ejecución.")
     return _ejecutar_actor(INDEED_ACTOR_ID, run_input, max_items)
 
 
@@ -294,9 +356,9 @@ def ejecutar_actor_spain_jobs(
 ) -> dict[str, Any]:
     """Ejecuta Spain Jobs Scraper con máximo total de diez ofertas."""
     if isinstance(max_items, bool) or not isinstance(max_items, int):
-        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+        raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
     if not 1 <= max_items <= 10:
-        raise ValueError("max_items debe ser un entero entre 1 y 10.")
+        raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
     if not isinstance(run_input, dict) or run_input.get("maxItems") != max_items:
-        raise ValueError("maxItems debe coincidir con el límite global de ejecución.")
+        raise ApifyInputError("maxItems debe coincidir con el límite global de ejecución.")
     return _ejecutar_actor(SPAIN_JOBS_ACTOR_ID, run_input, max_items)

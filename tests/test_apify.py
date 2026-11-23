@@ -320,6 +320,25 @@ class EjecutarActorInfoJobsTests(unittest.TestCase):
         self.assertNotIn("secreto", str(error.exception))
         self.assertNotIn("respuesta privada", str(error.exception))
 
+    def test_error_al_crear_cliente_tiene_fase_y_no_expone_el_mensaje(self) -> None:
+        with patch.object(
+            apify,
+            "crear_cliente_apify",
+            side_effect=ApifyConfigurationError("APIFY_TOKEN=secreto"),
+        ):
+            with self.assertRaises(ApifyRunError) as error:
+                ejecutar_actor_infojobs({}, max_items=1)
+        self.assertIn("fase=client_creation", str(error.exception))
+        self.assertIn("tipo=ApifyConfigurationError", str(error.exception))
+        self.assertNotIn("secreto", str(error.exception))
+
+    def test_validacion_de_input_se_diagnostica_antes_de_crear_cliente(self) -> None:
+        with patch.object(apify, "crear_cliente_apify") as crear:
+            with self.assertRaises(ValueError) as error:
+                ejecutar_actor_linkedin({"limit": 2}, max_items=1)
+        self.assertEqual(error.exception.diagnostico.fase, "input_validation")
+        crear.assert_not_called()
+
     def test_max_items_debe_ser_positivo(self) -> None:
         with self.assertRaisesRegex(ValueError, "entero positivo"):
             ejecutar_actor_infojobs({}, max_items=0)
@@ -440,6 +459,23 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
         self.assertIn("tipo=ApifyRunError", str(error.exception))
         self.assertIn("estado=FAILED", str(error.exception))
         cliente.dataset.assert_not_called()
+
+    def test_fallo_al_leer_dataset_conserva_http_y_run_id(self) -> None:
+        cliente = Mock()
+        cliente.actor.return_value.call.return_value = {
+            "id": "linkedin-run-123", "status": "SUCCEEDED", "default_dataset_id": "dataset"
+        }
+        cliente.dataset.return_value.iterate_items.side_effect = (
+            ComprobarConexionApifyTests._error_api(503)
+        )
+        with patch.object(apify, "crear_cliente_apify", return_value=cliente):
+            with self.assertRaises(ApifyRunError) as error:
+                ejecutar_actor_linkedin({"limit": 1}, max_items=1)
+        self.assertEqual(error.exception.diagnostico.fase, "dataset_read")
+        self.assertEqual(error.exception.diagnostico.codigo_http, 503)
+        self.assertEqual(error.exception.diagnostico.estado_actor, "SUCCEEDED")
+        self.assertEqual(error.exception.diagnostico.run_id, "linkedin-run-123")
+        self.assertNotIn("detalle privado", str(error.exception))
 
 
 class EjecutarActorIndeedTests(unittest.TestCase):

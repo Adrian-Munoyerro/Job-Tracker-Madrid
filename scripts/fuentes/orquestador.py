@@ -12,6 +12,7 @@ from scripts.fuentes.contratos import (
     ResultadoFuente,
     ResultadoOrquestacion,
 )
+from scripts.fuentes.diagnosticos import DiagnosticoTecnicoFuente, diagnosticar_excepcion
 from scripts.fuentes.registro import ErrorRegistroFuentes, RegistroFuentes, REGISTRO_FUENTES
 
 
@@ -41,6 +42,16 @@ def orquestar_fuentes(
 
     resultados: list[ResultadoFuente] = []
     ofertas_agregadas: list[Oferta] = []
+
+    def notificar_fallo(fuente_id: str, diagnostico: DiagnosticoTecnicoFuente) -> None:
+        if contexto.notificar_error is None:
+            return
+        try:
+            contexto.notificar_error(fuente_id, diagnostico)
+        except Exception:
+            # Un fallo del canal de observabilidad no debe abortar la búsqueda.
+            pass
+
     for definicion in definiciones:
         inicio = perf_counter()
         try:
@@ -53,6 +64,8 @@ def orquestar_fuentes(
                     "El adaptador devolvió una lista de ofertas con formato no válido."
                 )
         except ErrorAdaptadorFuente as error:
+            diagnostico = error.diagnostico or diagnosticar_excepcion(error, "adapter")
+            notificar_fallo(definicion.fuente_id, diagnostico)
             resultados.append(
                 ResultadoFuente(
                     fuente_id=definicion.fuente_id,
@@ -62,7 +75,11 @@ def orquestar_fuentes(
                     error=str(error),
                 )
             )
-        except Exception:
+        except Exception as error:
+            notificar_fallo(
+                definicion.fuente_id,
+                diagnosticar_excepcion(error, "adapter_execution"),
+            )
             resultados.append(
                 ResultadoFuente(
                     fuente_id=definicion.fuente_id,

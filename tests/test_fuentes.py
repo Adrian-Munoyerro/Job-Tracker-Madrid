@@ -272,6 +272,60 @@ class AdaptadorTecnoempleoTests(unittest.TestCase):
 
 
 class AdaptadorLinkedInTests(unittest.TestCase):
+    def test_fallo_al_cargar_perfil_incluye_fase_sin_mensaje_original(self) -> None:
+        from scripts.fuentes.adaptador_linkedin import AdaptadorLinkedIn
+        from scripts.perfil_busqueda import PerfilBusquedaError
+
+        with (
+            patch(
+                "scripts.fuentes.adaptador_linkedin.cargar_perfil_busqueda",
+                side_effect=PerfilBusquedaError("detalle privado"),
+            ),
+        ):
+            with self.assertRaises(ErrorAdaptadorFuente) as error:
+                AdaptadorLinkedIn().ejecutar(ContextoFuente(confirm_run=True))
+        self.assertEqual(error.exception.diagnostico.fase, "profile_load")
+        self.assertNotIn("detalle privado", str(error.exception))
+
+    def test_fallo_al_cargar_configuracion_especifica_incluye_fase(self) -> None:
+        from scripts.fuentes.adaptador_linkedin import AdaptadorLinkedIn
+        from scripts.fuentes.configuracion_linkedin import ConfiguracionLinkedInError
+
+        with (
+            patch("scripts.fuentes.adaptador_linkedin.cargar_perfil_busqueda", return_value={
+                "location": "Madrid", "keywords": ["soporte"], "max_results_per_source": 1,
+            }),
+            patch(
+                "scripts.fuentes.adaptador_linkedin.cargar_configuracion_linkedin",
+                side_effect=ConfiguracionLinkedInError("dato local privado"),
+            ),
+            patch("scripts.fuentes.adaptador_linkedin.ejecutar_actor_linkedin") as ejecutar,
+        ):
+            with self.assertRaises(ErrorAdaptadorFuente) as error:
+                AdaptadorLinkedIn().ejecutar(ContextoFuente(confirm_run=True))
+        self.assertEqual(error.exception.diagnostico.fase, "source_config")
+        self.assertNotIn("dato local privado", str(error.exception))
+        ejecutar.assert_not_called()
+
+    def test_fallo_al_normalizar_conserva_run_id_en_diagnostico(self) -> None:
+        from scripts.fuentes.adaptador_linkedin import AdaptadorLinkedIn
+
+        with (
+            patch("scripts.fuentes.adaptador_linkedin.cargar_perfil_busqueda", return_value={
+                "location": "Madrid", "keywords": ["soporte"], "max_results_per_source": 1,
+            }),
+            patch("scripts.fuentes.adaptador_linkedin.cargar_configuracion_linkedin", return_value={
+                "datePosted": "r604800",
+            }),
+            patch("scripts.fuentes.adaptador_linkedin.ejecutar_actor_linkedin", return_value={
+                "run_id": "linkedin-run-123", "status": "SUCCEEDED", "records": [{"id": "bad"}],
+            }),
+        ):
+            with self.assertRaises(ErrorAdaptadorFuente) as error:
+                AdaptadorLinkedIn().ejecutar(ContextoFuente(confirm_run=True))
+        self.assertEqual(error.exception.diagnostico.fase, "result_normalization")
+        self.assertEqual(error.exception.diagnostico.run_id, "linkedin-run-123")
+
     def test_requiere_confirmacion_antes_de_cargar_o_ejecutar(self) -> None:
         from scripts.fuentes.adaptador_linkedin import AdaptadorLinkedIn
 

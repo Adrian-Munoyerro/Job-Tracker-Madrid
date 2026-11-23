@@ -6,13 +6,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Mapping, Protocol
 
+from scripts.fuentes.diagnosticos import DiagnosticoTecnicoFuente
+
 
 Oferta = dict[str, Any]
 NotificarEjecucion = Callable[[str, Mapping[str, Any]], None]
+NotificarErrorFuente = Callable[[str, DiagnosticoTecnicoFuente], None]
 
 
 class ErrorAdaptadorFuente(RuntimeError):
     """Error controlado cuyo mensaje puede mostrarse al usuario."""
+
+    def __init__(
+        self,
+        mensaje: str,
+        *,
+        diagnostico: DiagnosticoTecnicoFuente | None = None,
+    ) -> None:
+        super().__init__(mensaje)
+        self.diagnostico = diagnostico
 
 
 @dataclass(frozen=True)
@@ -22,6 +34,7 @@ class ContextoFuente:
     ruta_ofertas: Path | None = None
     confirm_run: bool = False
     notificar_ejecucion: NotificarEjecucion | None = None
+    notificar_error: NotificarErrorFuente | None = None
 
 
 class AdaptadorFuente(Protocol):

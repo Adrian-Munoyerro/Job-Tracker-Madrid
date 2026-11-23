@@ -14,6 +14,7 @@ from scripts.cargar_configuracion import ConfiguracionError, cargar_configuracio
 from scripts.exportar_excel import ExportacionExcelError, exportar_ofertas_excel
 from scripts.filtrar_ofertas import filtrar_ofertas
 from scripts.fuentes.contratos import ContextoFuente, ResultadoFuente
+from scripts.fuentes.diagnosticos import DiagnosticoTecnicoFuente
 from scripts.fuentes.orquestador import orquestar_fuentes
 from scripts.fuentes.registro import ErrorRegistroFuentes, RegistroFuentes, REGISTRO_FUENTES
 from scripts.historial_ejecuciones import HistorialEjecucionesError, registrar_ejecucion
@@ -21,6 +22,7 @@ from scripts.persistir_ofertas import PersistenciaError, persistir_ofertas
 
 
 NotificadorEjecucion = Callable[[str, Mapping[str, Any]], None]
+NotificadorErrorFuente = Callable[[str, DiagnosticoTecnicoFuente], None]
 
 
 @dataclass
@@ -89,6 +91,7 @@ def ejecutar_busqueda(
     ruta_excel_salida: str | Path | None = None,
     ruta_historial: str | Path | None = None,
     notificar_ejecucion: NotificadorEjecucion | None = None,
+    notificar_error: NotificadorErrorFuente | None = None,
     dependencias: DependenciasBusqueda | None = None,
 ) -> ResultadoBusqueda:
     """Ejecuta fuentes seleccionadas y el pipeline común sin consola ni salida de proceso.
@@ -203,6 +206,7 @@ def ejecutar_busqueda(
         ruta_ofertas=Path(ruta_ofertas) if ruta_ofertas is not None else _ruta_ofertas_predeterminada(),
         confirm_run=confirm_run,
         notificar_ejecucion=notificar,
+        notificar_error=notificar_error,
     )
     try:
         orquestacion = deps.orquestar_fuentes(fuentes, contexto, deps.registro_fuentes)

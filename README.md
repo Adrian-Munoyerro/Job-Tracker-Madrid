@@ -173,6 +173,10 @@ La aplicación NiceGUI consulta el almacenamiento persistente y utiliza el servi
 muestran las ofertas guardadas y su clasificación según la configuración vigente. Fuentes muestra
 los adaptadores realmente registrados; se seleccionan de forma independiente y solo se ejecutan
 los marcados. La búsqueda se ejecuta en un hilo de I/O para mantener la interfaz disponible.
+Cuando una fuente falla, la interfaz muestra el error y escribe inmediatamente en `stderr` un
+diagnóstico técnico con fuente, fase, tipo de excepción y, si están disponibles, código HTTP,
+estado del Actor y Run ID. Ese registro excluye mensajes de excepción, credenciales, cabeceras,
+cuerpos HTTP y entradas de búsqueda; el historial persistente conserva su error genérico.
 
 InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs mediante Apify pueden generar costes. Al seleccionar cualquiera, la interfaz
 requiere confirmación explícita en un diálogo que informa del uso externo y de los posibles cargos.
