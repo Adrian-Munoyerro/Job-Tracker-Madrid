@@ -143,8 +143,9 @@ listas en las configuraciones de cada Actor. JSON continúa como entrada auxilia
 
 LinkedIn se selecciona con ID estable `linkedin` y requiere `--confirm-run`. Su configuración
 específica opcional está en `config/linkedin.example.json` (publicaciones de los últimos siete
-días); `config/linkedin.json` queda excluido de Git. El adaptador pasa las frases del perfil a
-`titleInclude` en una sola ejecución limitada a diez resultados. `workType` se conserva como
+días); `config/linkedin.json` queda excluido de Git. El adaptador envía el primer término del perfil
+como `keywords` y las cinco frases como filtro `titleInclude`, en una sola ejecución limitada a diez
+resultados. `workType` se conserva como
 `work_type`, no se interpreta como modalidad remota, y no se recopilan datos del recruiter.
 
 InfoJobs documenta un único campo `query` y no documenta operadores OR, por lo que usa el primer

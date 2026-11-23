@@ -100,10 +100,28 @@ class LinkedInInputTests(unittest.TestCase):
             "max_results_per_source": 10,
         }
         entrada = construir_entrada_linkedin(perfil, {"datePosted": "r604800"})
-        self.assertEqual(entrada["location"], "Madrid")
-        self.assertEqual(entrada["titleInclude"], perfil["keywords"])
-        self.assertEqual(entrada["limit"], 10)
-        self.assertEqual(entrada["datePosted"], "r604800")
+        self.assertEqual(entrada, {
+            "keywords": "soporte N1",
+            "location": "Madrid",
+            "datePosted": "r604800",
+            "limit": 10,
+            "titleInclude": perfil["keywords"],
+        })
+        self.assertIsInstance(entrada["keywords"], str)
+        self.assertTrue(entrada["keywords"].strip())
+        self.assertIsInstance(entrada["location"], str)
+        self.assertIsInstance(entrada["datePosted"], str)
+        self.assertIsInstance(entrada["limit"], int)
+        self.assertIsInstance(entrada["titleInclude"], list)
+        self.assertTrue(all(isinstance(termino, str) for termino in entrada["titleInclude"]))
+
+    def test_rechaza_primer_termino_ausente_o_vacio(self) -> None:
+        for terminos in ([], ["   "], [None]):
+            with self.subTest(terminos=terminos), self.assertRaises(ValueError):
+                construir_entrada_linkedin(
+                    {"location": "Madrid", "keywords": terminos, "max_results_per_source": 1},
+                    {"datePosted": "r604800"},
+                )
 
 
 if __name__ == "__main__":

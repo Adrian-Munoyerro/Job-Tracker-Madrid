@@ -354,9 +354,15 @@ class AdaptadorLinkedInTests(unittest.TestCase):
             recibidas = AdaptadorLinkedIn().ejecutar(ContextoFuente(confirm_run=True))
         ejecutar.assert_called_once()
         self.assertEqual(ejecutar.call_args.kwargs["max_items"], 10)
-        self.assertEqual(ejecutar.call_args.args[0]["limit"], 10)
-        self.assertEqual(ejecutar.call_args.args[0]["location"], "Madrid")
-        self.assertEqual(ejecutar.call_args.args[0]["titleInclude"], perfil["keywords"])
+        self.assertEqual(ejecutar.call_args.args[0], {
+            "keywords": perfil["keywords"][0],
+            "location": "Madrid",
+            "datePosted": opciones["datePosted"],
+            "limit": 10,
+            "titleInclude": perfil["keywords"],
+        })
+        self.assertIsInstance(ejecutar.call_args.args[0]["keywords"], str)
+        self.assertTrue(ejecutar.call_args.args[0]["keywords"].strip())
         self.assertEqual(recibidas, [])
         otro_actor.assert_not_called()
 

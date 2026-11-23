@@ -424,7 +424,10 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
             "id": "linkedin-run", "status": "SUCCEEDED", "default_dataset_id": "linkedin-dataset"
         }
         cliente.dataset.return_value.iterate_items.return_value = iter([{"id": "job-1"}])
-        entrada = {"location": "Madrid", "titleInclude": ["helpdesk"], "limit": 10}
+        entrada = {
+            "keywords": "helpdesk", "location": "Madrid", "datePosted": "r604800",
+            "titleInclude": ["helpdesk"], "limit": 10,
+        }
         with patch.object(apify, "crear_cliente_apify", return_value=cliente):
             resultado = ejecutar_actor_linkedin(entrada, max_items=10)
         cliente.actor.assert_called_once_with(LINKEDIN_ACTOR_ID)
@@ -435,6 +438,9 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
             run_timeout=timedelta(minutes=4),
             wait_duration=timedelta(minutes=5),
         )
+        input_transmitido = cliente.actor.return_value.call.call_args.kwargs["run_input"]
+        self.assertIs(input_transmitido, entrada)
+        self.assertEqual(input_transmitido["keywords"], "helpdesk")
         cliente.dataset.assert_called_once_with("linkedin-dataset")
         cliente.dataset.return_value.iterate_items.assert_called_once_with(limit=10)
         self.assertEqual(resultado["records"], [{"id": "job-1"}])
@@ -476,6 +482,26 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
         self.assertEqual(error.exception.diagnostico.estado_actor, "SUCCEEDED")
         self.assertEqual(error.exception.diagnostico.run_id, "linkedin-run-123")
         self.assertNotIn("detalle privado", str(error.exception))
+
+    def test_diagnostico_incluye_type_apify_sin_exponer_mensaje(self) -> None:
+        class RespuestaFicticia:
+            status_code = 400
+            text = '{"error":{"type":"invalid-input","message":"token=secreto"}}'
+
+            def json(self) -> dict[str, object]:
+                return {"error": {"type": "invalid-input", "message": "token=secreto"}}
+
+        error_api = ApifyApiError(RespuestaFicticia(), 1, method="POST")
+        cliente = Mock()
+        cliente.actor.return_value.call.side_effect = error_api
+        with patch.object(apify, "crear_cliente_apify", return_value=cliente):
+            with self.assertRaises(ApifyRunError) as error:
+                ejecutar_actor_linkedin(
+                    {"keywords": "helpdesk", "limit": 1}, max_items=1
+                )
+        self.assertEqual(error.exception.diagnostico.tipo_apify, "invalid-input")
+        self.assertIn("apify_type=invalid-input", str(error.exception))
+        self.assertNotIn("token=secreto", str(error.exception))
 
 
 class EjecutarActorIndeedTests(unittest.TestCase):

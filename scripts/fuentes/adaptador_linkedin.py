@@ -20,7 +20,14 @@ def construir_entrada_linkedin(
     perfil: dict[str, Any], configuracion_actor: dict[str, Any]
 ) -> dict[str, Any]:
     """Traduce el perfil al esquema documentado del Actor en una sola ejecución."""
+    terminos = perfil.get("keywords")
+    if not isinstance(terminos, list) or not terminos:
+        raise ValueError("El perfil debe incluir al menos un término de búsqueda.")
+    keywords = terminos[0]
+    if not isinstance(keywords, str) or not keywords.strip():
+        raise ValueError("El primer término de búsqueda debe ser un string no vacío.")
     entrada: dict[str, Any] = {
+        "keywords": keywords,
         "location": perfil["location"],
         "datePosted": configuracion_actor["datePosted"],
         "limit": perfil["max_results_per_source"],
