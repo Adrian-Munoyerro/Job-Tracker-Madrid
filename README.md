@@ -95,7 +95,7 @@ reservan para documentación y procedencia. JSON no utiliza Apify:
 | --- | --- | --- |
 | InfoJobs | `HlGZYxGXm8F3553Ji` | `igolaizola/infojobs-scraper` |
 | Tecnoempleo | `KRyguh0t4MhZMUGTQ` | `blackfalcondata/tecnoempleo-scraper` |
-| LinkedIn | `RIGGeqD6RqKmlVoQU` | `valig/linkedin-jobs-scraper` |
+| LinkedIn | `hKByXkMQaC5Qt9UMN` | `curious_coder/linkedin-jobs-scraper` |
 | Indeed | `BIeK7ZcYUrdxDgOEQ` | `kaix/indeed-scraper` |
 | Spain Jobs | `pkRL2Qjbb12CMnyBX` | `bibian/spain-jobs-scraper` |
 
@@ -141,20 +141,26 @@ Las fuentes externas comparten `config/busqueda.json`; la plantilla publicable e
 editarse para cambiar ubicación, palabras clave y límite global por fuente (1–10), sin repetir
 listas en las configuraciones de cada Actor. JSON continúa como entrada auxiliar independiente.
 
-LinkedIn se selecciona con ID estable `linkedin` y requiere `--confirm-run`. Su configuración
-específica opcional está en `config/linkedin.example.json` (publicaciones de los últimos siete
-días); `config/linkedin.json` queda excluido de Git. El adaptador envía el primer término del perfil
-como `keywords` y las cinco frases como filtro `titleInclude`, en una sola ejecución limitada a diez
-resultados. `workType` se conserva como
-`work_type`, no se interpreta como modalidad remota, y no se recopilan datos del recruiter.
+LinkedIn se selecciona con ID estable `linkedin` y requiere `--confirm-run`. Usa el Actor
+`curious_coder/linkedin-jobs-scraper` (ID interno `hKByXkMQaC5Qt9UMN`). Su configuración específica
+opcional está en `config/linkedin.example.json`; `config/linkedin.json` queda excluido de Git. El
+adaptador envía el primer término del perfil como `keywords`, la ubicación, `datePosted` traducido,
+`limitPerSource` y `autoConvertToAiSearch` (por defecto `true`). `r86400`, `r604800` y `r2592000`
+se traducen a `past24Hours`, `pastWeek` y `pastMonth`. El máximo coincide con
+`max_results_per_source` y con `max_items`; el perfil actual limita a una oferta. Los términos
+adicionales ya no se aplican como filtros independientes de título. El Actor no documenta
+`titleInclude`, `titleExclude` ni `easyApply`, que no se envían. `under10Applicants` se conserva
+cuando está configurado. La salida adapta `link`, `postedAt`, `descriptionText`, `employmentType`,
+`salaryInfo` y `applicantsCount` al contrato común. La sustitución aún no se ha validado con una
+ejecución real; siguen pendientes de verificar en vivo los tipos y valores de salida del Actor.
 
 InfoJobs documenta un único campo `query` y no documenta operadores OR, por lo que usa el primer
 término del perfil, ubicación y límite en una sola ejecución. Tecnoempleo documenta `startUrls`:
 cada URL es una tarea de búsqueda dentro del mismo run y el Actor fusiona/deduplica los resultados.
 El adaptador genera una URL documentada por cada frase usando los parámetros `te` y `prov`, y
-mantiene `maxResults` como límite total del run. LinkedIn admite `titleInclude` como lista de
-frases en una ejecución con máximo total. No se lanzan ejecuciones independientes por palabra
-clave. La plantilla Tecnoempleo conserva solo opciones propias del proveedor; los términos,
+mantiene `maxResults` como límite total del run. LinkedIn usa el primer término del perfil;
+el Actor nuevo no ofrece filtros independientes de título. No se lanzan ejecuciones por cada palabra clave.
+La plantilla Tecnoempleo conserva solo opciones propias del proveedor; los términos,
 ubicación y máximo se toman del perfil común.
 
 Para seleccionar las cinco fuentes externas:
@@ -254,6 +260,6 @@ Spain Jobs Scraper se selecciona con el ID `spain_jobs` y usa exclusivamente el 
 .\.venv\Scripts\python.exe -m scripts.main --fuentes spain_jobs --confirm-run
 ```
 
-NiceGUI lo muestra automáticamente en **Fuentes**; al seleccionarlo, su confirmación genérica de servicio externo debe aceptarse antes de iniciar. La configuración de búsqueda está en `config/spain_jobs.example.json`; `config/spain_jobs.json` es el override local ignorado por Git. El término inicial (`soporte N1`) es un único texto editable; el Actor no documenta una búsqueda OR o varias consultas equivalentes. No se generan cuatro ejecuciones por portal. `maxItems=10` es un techo compartido entre Infoempleo, Empléate, Trabajos.com y Ticjob. La deduplicación interna del Actor no sustituye la persistencia y deduplicación del proyecto; se conserva el dominio de origen de cada anuncio.
+NiceGUI lo muestra automáticamente en **Fuentes**; al seleccionarlo, su confirmación genérica de servicio externo debe aceptarse antes de iniciar. La configuración de búsqueda está en `config/spain_jobs.example.json`; `config/spain_jobs.json` es el override local ignorado por Git. El término inicial (`soporte N1`) es un único texto editable; el Actor no documenta una búsqueda OR o varias consultas equivalentes. No se generan cuatro ejecuciones por portal. El límite efectivo procede de `max_results_per_source` en el perfil común: actualmente es 1, por lo que el Actor recibe `maxItems=1` y el ejecutor usa `max_items=1`. Aunque `config/spain_jobs.json` conserva `maxItems=10`, ese valor local no determina el límite efectivo. La deduplicación interna del Actor no sustituye la persistencia y deduplicación del proyecto; se conserva el dominio de origen de cada anuncio.
 
 El Actor es comunitario y aún muestra poco uso, así que su comportamiento no se considera validado en producción. Su ID interno y Store ID están documentados en la tabla anterior. La actualización de identificadores no cambia permisos ni implica que el token ya esté autorizado. No se ejecutó durante el desarrollo.

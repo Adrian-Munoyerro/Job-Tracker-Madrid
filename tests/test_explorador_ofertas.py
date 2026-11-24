@@ -1,6 +1,8 @@
 """Pruebas de búsqueda, filtros y presentación del explorador."""
 
 import unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
 
 from scripts.web.explorador_ofertas import (
     construir_filas_explorador,
@@ -76,7 +78,11 @@ class ExploradorOfertasTests(unittest.TestCase):
             "modalities": ["Híbrido"], "minimum_score": 3,
             "max_experience_years": 2, "max_publication_age_days": 7,
         }
-        filas = construir_filas_explorador([oferta], config, {"schema_version": 1, "decisions": {}})
+        instante_fijo = datetime(2026, 11, 24, 10, 0, tzinfo=timezone.utc)
+        with patch("scripts.filtrar_ofertas._ahora_utc", return_value=instante_fijo):
+            filas = construir_filas_explorador(
+                [oferta], config, {"schema_version": 1, "decisions": {}}
+            )
         self.assertEqual(filas[0]["classification"], "Relevante")
         self.assertEqual(filas[0]["personal_decision"], "sin_revisar")
         self.assertEqual(filas[0]["safe_url"], oferta["url"])

@@ -40,6 +40,14 @@ def _config() -> dict:
     }
 
 
+def _perfil(max_results_per_source: object = 1) -> dict:
+    return {
+        "location": "Madrid",
+        "keywords": ["soporte N1"],
+        "max_results_per_source": max_results_per_source,
+    }
+
+
 class ConfiguracionSpainJobsTests(unittest.TestCase):
     def test_plantilla_carga_y_valida_configuracion_inicial(self) -> None:
         ruta = Path(__file__).resolve().parents[1] / "config" / "spain_jobs.example.json"
@@ -138,22 +146,33 @@ class NormalizadorSpainJobsTests(unittest.TestCase):
 
 
 class AdaptadorSpainJobsTests(unittest.TestCase):
-    def test_input_exactamente_un_run_y_limite_total_de_diez(self) -> None:
-        entrada = construir_entrada_spain_jobs(_config())
-        self.assertEqual(entrada, _config())
+    def test_input_conserva_opciones_locales_y_usa_limite_comun_de_uno(self) -> None:
+        configuracion = _config()
+        entrada = construir_entrada_spain_jobs(configuracion, max_items=1)
+        esperado = {**configuracion, "maxItems": 1}
+        self.assertEqual(entrada, esperado)
         self.assertEqual(entrada["keywords"], "soporte N1")
+        self.assertEqual(entrada["location"], "Madrid")
         self.assertEqual(entrada["sources"], ["infoempleo", "empleate", "trabajos", "ticjob"])
-        self.assertEqual(entrada["maxItems"], 10)
+        self.assertEqual(entrada["maxItems"], 1)
+        self.assertEqual(configuracion["maxItems"], 10)
         self.assertIs(entrada["onlyNew"], False)
+
+    def test_constructor_rechaza_limites_no_positivos_o_booleanos(self) -> None:
+        for limite in (True, False, 0, -1):
+            with self.subTest(limite=limite), self.assertRaisesRegex(ValueError, "entero positivo"):
+                construir_entrada_spain_jobs(_config(), max_items=limite)
 
     def test_exige_confirmacion_antes_de_cargar_configuracion_o_ejecutar(self) -> None:
         with (
             patch("scripts.fuentes.adaptador_spain_jobs.cargar_configuracion_spain_jobs") as cargar,
+            patch("scripts.fuentes.adaptador_spain_jobs.cargar_perfil_busqueda") as cargar_perfil,
             patch("scripts.fuentes.adaptador_spain_jobs.ejecutar_actor_spain_jobs") as ejecutar,
         ):
             with self.assertRaisesRegex(ErrorAdaptadorFuente, "--confirm-run"):
                 AdaptadorSpainJobs().ejecutar(ContextoFuente())
         cargar.assert_not_called()
+        cargar_perfil.assert_not_called()
         ejecutar.assert_not_called()
 
     def test_ejecuta_normaliza_y_notifica(self) -> None:
@@ -161,13 +180,15 @@ class AdaptadorSpainJobsTests(unittest.TestCase):
         eventos = []
         with (
             patch("scripts.fuentes.adaptador_spain_jobs.cargar_configuracion_spain_jobs", return_value=_config()),
+            patch("scripts.fuentes.adaptador_spain_jobs.cargar_perfil_busqueda", return_value=_perfil(1)),
             patch("scripts.fuentes.adaptador_spain_jobs.ejecutar_actor_spain_jobs", return_value=ejecucion) as ejecutar,
         ):
             ofertas = AdaptadorSpainJobs().ejecutar(ContextoFuente(
                 confirm_run=True,
                 notificar_ejecucion=lambda source, data: eventos.append((source, dict(data))),
             ))
-        ejecutar.assert_called_once_with(_config(), max_items=10)
+        esperado = {**_config(), "maxItems": 1}
+        ejecutar.assert_called_once_with(esperado, max_items=1)
         self.assertEqual(len(ofertas), 4)
         self.assertEqual(eventos[0][0], "spain_jobs")
         self.assertEqual(eventos[0][1]["records_count"], 4)
@@ -175,6 +196,7 @@ class AdaptadorSpainJobsTests(unittest.TestCase):
     def test_fallo_de_ejecucion_se_sanitiza(self) -> None:
         with (
             patch("scripts.fuentes.adaptador_spain_jobs.cargar_configuracion_spain_jobs", return_value=_config()),
+            patch("scripts.fuentes.adaptador_spain_jobs.cargar_perfil_busqueda", return_value=_perfil(1)),
             patch("scripts.fuentes.adaptador_spain_jobs.ejecutar_actor_spain_jobs", side_effect=RuntimeError("respuesta privada")),
         ):
             with self.assertRaises(ErrorAdaptadorFuente) as error:
@@ -187,6 +209,7 @@ class AdaptadorSpainJobsTests(unittest.TestCase):
         ejecucion = {"run_id": "spain-run", "status": "SUCCEEDED", "records": []}
         with (
             patch("scripts.fuentes.adaptador_spain_jobs.cargar_configuracion_spain_jobs", return_value=_config()),
+            patch("scripts.fuentes.adaptador_spain_jobs.cargar_perfil_busqueda", return_value=_perfil(1)),
             patch("scripts.fuentes.adaptador_spain_jobs.ejecutar_actor_spain_jobs", return_value=ejecucion) as spain,
             patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs") as infojobs,
             patch("scripts.fuentes.adaptador_tecnoempleo.ejecutar_actor_tecnoempleo") as tecno,

@@ -10,7 +10,8 @@ from typing import Any
 _RAIZ = Path(__file__).resolve().parents[2]
 _LOCAL = _RAIZ / "config" / "linkedin.json"
 _EJEMPLO = _RAIZ / "config" / "linkedin.example.json"
-_CAMPOS = {"datePosted", "easyApply", "under10Applicants", "titleExclude"}
+_CAMPOS = {"datePosted", "under10Applicants", "autoConvertToAiSearch"}
+_OPCIONES_NO_COMPATIBLES = {"easyApply", "titleExclude"}
 
 
 class ConfiguracionLinkedInError(ValueError):
@@ -20,6 +21,12 @@ class ConfiguracionLinkedInError(ValueError):
 def validar_configuracion_linkedin(datos: object) -> dict[str, Any]:
     if not isinstance(datos, dict):
         raise ConfiguracionLinkedInError("La configuración de LinkedIn debe ser un objeto.")
+    no_compatibles = set(datos) & _OPCIONES_NO_COMPATIBLES
+    if no_compatibles:
+        raise ConfiguracionLinkedInError(
+            "Opciones no compatibles con el Actor actual de LinkedIn: "
+            f"{', '.join(sorted(no_compatibles))}. Elimínalas de la configuración local."
+        )
     desconocidos = set(datos) - _CAMPOS
     if desconocidos:
         raise ConfiguracionLinkedInError(
@@ -30,16 +37,10 @@ def validar_configuracion_linkedin(datos: object) -> dict[str, Any]:
     if not isinstance(fecha, str) or fecha not in {"r86400", "r604800", "r2592000"}:
         raise ConfiguracionLinkedInError("'datePosted' debe ser r86400, r604800 o r2592000.")
     resultado["datePosted"] = fecha
-    for campo in ("easyApply", "under10Applicants"):
+    for campo in ("under10Applicants", "autoConvertToAiSearch"):
         if campo in resultado and not isinstance(resultado[campo], bool):
             raise ConfiguracionLinkedInError(f"'{campo}' debe ser booleano.")
-    if "titleExclude" in resultado:
-        valores = resultado["titleExclude"]
-        if not isinstance(valores, list) or any(
-            not isinstance(item, str) or not item.strip() for item in valores
-        ):
-            raise ConfiguracionLinkedInError("'titleExclude' debe ser una lista de textos no vacíos.")
-        resultado["titleExclude"] = [item.strip() for item in valores]
+    resultado.setdefault("autoConvertToAiSearch", True)
     return resultado
 
 

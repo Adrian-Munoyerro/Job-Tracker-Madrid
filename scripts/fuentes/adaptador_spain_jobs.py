@@ -17,15 +17,22 @@ from scripts.fuentes.configuracion_spain_jobs import (
 from scripts.fuentes.contratos import ContextoFuente, ErrorAdaptadorFuente, Oferta
 from scripts.fuentes.diagnosticos import diagnosticar_excepcion
 from scripts.fuentes.spain_jobs import SpainJobsDataError, normalizar_ofertas_spain_jobs
+from scripts.perfil_busqueda import PerfilBusquedaError, cargar_perfil_busqueda
 
 
-def construir_entrada_spain_jobs(configuracion: dict[str, Any]) -> dict[str, Any]:
-    """Construye el único input documentado; ``maxItems`` es global a los portales."""
+def construir_entrada_spain_jobs(
+    configuracion: dict[str, Any], max_items: int
+) -> dict[str, Any]:
+    """Construye el input y toma el límite global del perfil común."""
+    if type(max_items) is not int or max_items <= 0:
+        raise ValueError("max_results_per_source debe ser un entero positivo.")
     campos = (
-        "keywords", "location", "sources", "publishedWithinDays", "maxItems",
+        "keywords", "location", "sources", "publishedWithinDays",
         "remote", "includeDescriptions", "onlyNew",
     )
-    return {campo: configuracion[campo] for campo in campos}
+    entrada = {campo: configuracion[campo] for campo in campos}
+    entrada["maxItems"] = max_items
+    return entrada
 
 
 class AdaptadorSpainJobs:
@@ -45,7 +52,16 @@ class AdaptadorSpainJobs:
             ) from error
 
         try:
-            run_input = construir_entrada_spain_jobs(configuracion)
+            perfil = cargar_perfil_busqueda()
+        except PerfilBusquedaError as error:
+            raise ErrorAdaptadorFuente(
+                "No se pudo cargar el perfil común de búsqueda.",
+                diagnostico=diagnosticar_excepcion(error, "profile_load"),
+            ) from error
+
+        try:
+            max_items = perfil["max_results_per_source"]
+            run_input = construir_entrada_spain_jobs(configuracion, max_items)
         except Exception as error:
             raise ErrorAdaptadorFuente(
                 "No se pudo validar el input de Spain Jobs.",
@@ -53,7 +69,7 @@ class AdaptadorSpainJobs:
             ) from error
         try:
             ejecucion: dict[str, Any] = ejecutar_actor_spain_jobs(
-                run_input, max_items=configuracion["maxItems"]
+                run_input, max_items=max_items
             )
         except ApifyRunError as error:
             raise ErrorAdaptadorFuente(

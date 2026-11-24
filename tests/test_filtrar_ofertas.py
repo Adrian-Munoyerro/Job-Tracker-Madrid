@@ -203,6 +203,27 @@ class FiltrarOfertasTests(unittest.TestCase):
         self.assertFalse(resultado["descartadas"])
         self.assertFalse(resultado["pendientes_revision"])
 
+    def test_fecha_iso_solo_dia_usa_diferencia_de_dias_calendario(self) -> None:
+        ahora = datetime(2026, 11, 24, 10, tzinfo=timezone.utc)
+        configuracion = {**self.configuracion, "max_publication_age_days": 7}
+        ofertas = [
+            {"title": "Helpdesk", "location": "Madrid", "published": "2026-11-18"},
+            {"title": "Helpdesk", "location": "Madrid", "published": "2026-11-17"},
+            {"title": "Helpdesk", "location": "Madrid", "published": "2026-11-16"},
+        ]
+        with patch("scripts.filtrar_ofertas._ahora_utc", return_value=ahora):
+            resultado = filtrar_ofertas(ofertas, configuracion)
+
+        self.assertEqual(
+            [registro["oferta"]["published"] for registro in resultado["relevantes"]],
+            ["2026-11-18", "2026-11-17"],
+        )
+        self.assertEqual(
+            [registro["oferta"]["published"] for registro in resultado["descartadas"]],
+            ["2026-11-16"],
+        )
+        self.assertFalse(resultado["pendientes_revision"])
+
     def test_publicada_hace_diez_dias_se_descarta_por_antiguedad(self) -> None:
         ahora = datetime(2026, 11, 17, 12, tzinfo=timezone.utc)
         fecha = (ahora - timedelta(days=10)).isoformat()
@@ -240,6 +261,7 @@ class FiltrarOfertasTests(unittest.TestCase):
         casos = (
             {},
             {"published": "fecha-invalida"},
+            {"published": "2026-02-30"},
             {"published": "2026-11-17T12:00:00"},
         )
         configuracion = {**self.configuracion, "max_publication_age_days": 7}

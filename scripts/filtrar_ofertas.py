@@ -1,6 +1,6 @@
 """Filtra ofertas de empleo aplicando preferencias configurables y puntuación."""
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 import unicodedata
 import re
 from typing import Any
@@ -39,6 +39,7 @@ def _textos_tecnicos(oferta: dict[str, Any]) -> str:
 
 
 _PATRON_EXPERIENCIA = re.compile(r"^(al menos|mas de)\s+(\d+)\s+anos?$")
+_PATRON_FECHA_DIA = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _EXPERIENCIA_CERO = {
     "no requerida",
     "sin experiencia",
@@ -68,11 +69,16 @@ def _interpretar_experiencia(valor: object) -> int | None:
     return anios + 1 if tipo_requisito == "mas de" else anios
 
 
-def _interpretar_fecha_publicacion(valor: object) -> datetime | None:
-    """Parsea una fecha ISO 8601 solo si incluye una zona horaria válida."""
+def _interpretar_fecha_publicacion(valor: object) -> datetime | date | None:
+    """Parsea fechas ISO zonificadas o fechas sin hora con precisión de día."""
     if not isinstance(valor, str) or not valor.strip():
         return None
     texto = valor.strip()
+    if _PATRON_FECHA_DIA.fullmatch(texto):
+        try:
+            return date.fromisoformat(texto)
+        except ValueError:
+            return None
     if texto.endswith("Z"):
         texto = f"{texto[:-1]}+00:00"
     try:
@@ -145,12 +151,20 @@ def filtrar_ofertas(
         motivos: list[str] = []
         fecha_publicacion = _interpretar_fecha_publicacion(oferta.get("published"))
         publicacion_desconocida = fecha_publicacion is None
-        publicacion_antigua = (
+        publicacion_antigua = False
+        if (
             max_antiguedad_publicacion is not None
             and fecha_publicacion is not None
             and ahora is not None
-            and ahora - fecha_publicacion > timedelta(days=max_antiguedad_publicacion)
-        )
+        ):
+            if isinstance(fecha_publicacion, datetime):
+                publicacion_antigua = (
+                    ahora - fecha_publicacion > timedelta(days=max_antiguedad_publicacion)
+                )
+            else:
+                publicacion_antigua = (
+                    ahora.date() - fecha_publicacion
+                ).days > max_antiguedad_publicacion
         if publicacion_antigua:
             motivos.append(
                 f"Publicación: supera el límite de {max_antiguedad_publicacion} días"

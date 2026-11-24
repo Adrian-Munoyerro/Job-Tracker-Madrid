@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from decimal import Decimal
 from pathlib import Path
 from datetime import timedelta
 from typing import Any
@@ -22,8 +23,9 @@ ACTOR_ID = "HlGZYxGXm8F3553Ji"
 ACTOR_STORE_ID = "igolaizola/infojobs-scraper"
 TECNOEMPLEO_ACTOR_ID = "KRyguh0t4MhZMUGTQ"
 TECNOEMPLEO_ACTOR_STORE_ID = "blackfalcondata/tecnoempleo-scraper"
-LINKEDIN_ACTOR_ID = "RIGGeqD6RqKmlVoQU"
-LINKEDIN_ACTOR_STORE_ID = "valig/linkedin-jobs-scraper"
+LINKEDIN_ACTOR_ID = "hKByXkMQaC5Qt9UMN"
+LINKEDIN_ACTOR_STORE_ID = "curious_coder/linkedin-jobs-scraper"
+LINKEDIN_MAX_TOTAL_CHARGE_USD = Decimal("0.003")
 INDEED_ACTOR_ID = "BIeK7ZcYUrdxDgOEQ"
 INDEED_ACTOR_STORE_ID = "kaix/indeed-scraper"
 SPAIN_JOBS_ACTOR_ID = "pkRL2Qjbb12CMnyBX"
@@ -176,12 +178,20 @@ def _ejecutar_actor(
     actor_id: str,
     run_input: dict[str, Any],
     max_items: int,
+    *,
+    max_total_charge_usd: Decimal | None = None,
 ) -> dict[str, Any]:
     """Ejecuta el Actor indicado y devuelve únicamente un resumen y su dataset."""
     if isinstance(max_items, bool) or not isinstance(max_items, int) or max_items <= 0:
         raise ApifyInputError("max_items debe ser un entero positivo.")
     if not isinstance(run_input, dict):
         raise ApifyInputError("run_input debe ser un diccionario.")
+    if max_total_charge_usd is not None and (
+        not isinstance(max_total_charge_usd, Decimal)
+        or not max_total_charge_usd.is_finite()
+        or max_total_charge_usd <= 0
+    ):
+        raise ApifyInputError("max_total_charge_usd debe ser un Decimal positivo y finito.")
 
     try:
         cliente = crear_cliente_apify()
@@ -193,12 +203,15 @@ def _ejecutar_actor(
             diagnostico=diagnostico,
         ) from error
     try:
-        run = cliente.actor(actor_id).call(
-            run_input=run_input,
-            max_items=max_items,
-            run_timeout=timedelta(minutes=4),
-            wait_duration=timedelta(minutes=5),
-        )
+        opciones_ejecucion: dict[str, Any] = {
+            "run_input": run_input,
+            "max_items": max_items,
+            "run_timeout": timedelta(minutes=4),
+            "wait_duration": timedelta(minutes=5),
+        }
+        if max_total_charge_usd is not None:
+            opciones_ejecucion["max_total_charge_usd"] = max_total_charge_usd
+        run = cliente.actor(actor_id).call(**opciones_ejecucion)
     except ApifyApiError as error:
         run_id_error = getattr(error, "run_id", None)
         diagnostico = diagnosticar_excepcion(error, "actor_call", run_id=run_id_error)
@@ -328,14 +341,22 @@ def ejecutar_actor_tecnoempleo(
 def ejecutar_actor_linkedin(
     run_input: dict[str, Any], max_items: int
 ) -> dict[str, Any]:
-    """Ejecuta exclusivamente LinkedIn y limita coste/dataset a diez items."""
-    if isinstance(max_items, bool) or not isinstance(max_items, int):
+    """Ejecuta LinkedIn y aplica el límite específico del Actor y del dataset."""
+    if type(max_items) is not int:
         raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
     if not 1 <= max_items <= 10:
         raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
-    if not isinstance(run_input, dict) or run_input.get("limit") != max_items:
-        raise ApifyInputError("limit debe coincidir con el límite de ejecución.")
-    return _ejecutar_actor(LINKEDIN_ACTOR_ID, run_input, max_items)
+    if not isinstance(run_input, dict):
+        raise ApifyInputError("run_input debe ser un objeto para LinkedIn.")
+    limite_actor = run_input.get("limitPerSource")
+    if type(limite_actor) is not int or limite_actor <= 0 or limite_actor != max_items:
+        raise ApifyInputError("limitPerSource debe ser un entero positivo igual a max_items.")
+    return _ejecutar_actor(
+        LINKEDIN_ACTOR_ID,
+        run_input,
+        max_items,
+        max_total_charge_usd=LINKEDIN_MAX_TOTAL_CHARGE_USD,
+    )
 
 
 def ejecutar_actor_indeed(
@@ -355,10 +376,13 @@ def ejecutar_actor_spain_jobs(
     run_input: dict[str, Any], max_items: int
 ) -> dict[str, Any]:
     """Ejecuta Spain Jobs Scraper con máximo total de diez ofertas."""
-    if isinstance(max_items, bool) or not isinstance(max_items, int):
+    if type(max_items) is not int:
         raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
     if not 1 <= max_items <= 10:
         raise ApifyInputError("max_items debe ser un entero entre 1 y 10.")
-    if not isinstance(run_input, dict) or run_input.get("maxItems") != max_items:
+    if not isinstance(run_input, dict):
+        raise ApifyInputError("run_input debe ser un diccionario.")
+    limite_actor = run_input.get("maxItems")
+    if type(limite_actor) is not int or limite_actor != max_items:
         raise ApifyInputError("maxItems debe coincidir con el límite global de ejecución.")
     return _ejecutar_actor(SPAIN_JOBS_ACTOR_ID, run_input, max_items)

@@ -16,6 +16,13 @@ from scripts.fuentes.linkedin import LinkedInDataError, normalizar_ofertas_linke
 from scripts.perfil_busqueda import PerfilBusquedaError, cargar_perfil_busqueda
 
 
+_FECHAS_ACTOR = {
+    "r86400": "past24Hours",
+    "r604800": "pastWeek",
+    "r2592000": "pastMonth",
+}
+
+
 def construir_entrada_linkedin(
     perfil: dict[str, Any], configuracion_actor: dict[str, Any]
 ) -> dict[str, Any]:
@@ -26,16 +33,20 @@ def construir_entrada_linkedin(
     keywords = terminos[0]
     if not isinstance(keywords, str) or not keywords.strip():
         raise ValueError("El primer término de búsqueda debe ser un string no vacío.")
+    fecha = configuracion_actor["datePosted"]
+    if fecha not in _FECHAS_ACTOR:
+        raise ValueError("datePosted no tiene una traducción compatible con el Actor de LinkedIn.")
+    limite = perfil["max_results_per_source"]
+    if type(limite) is not int or limite <= 0:
+        raise ValueError("max_results_per_source debe ser un entero positivo.")
     entrada: dict[str, Any] = {
         "keywords": keywords,
         "location": perfil["location"],
-        "datePosted": configuracion_actor["datePosted"],
-        "limit": perfil["max_results_per_source"],
-        # titleInclude es un array soportado por el Actor; una frase coincidente
-        # basta. No se fabrican operadores de búsqueda booleanos.
-        "titleInclude": list(perfil["keywords"]),
+        "datePosted": _FECHAS_ACTOR[fecha],
+        "limitPerSource": limite,
+        "autoConvertToAiSearch": configuracion_actor.get("autoConvertToAiSearch", True),
     }
-    for campo in ("easyApply", "under10Applicants", "titleExclude"):
+    for campo in ("under10Applicants",):
         if campo in configuracion_actor:
             entrada[campo] = configuracion_actor[campo]
     return entrada

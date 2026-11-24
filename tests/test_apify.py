@@ -4,6 +4,7 @@ import unittest
 from pathlib import Path
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import timedelta
+from decimal import Decimal
 from io import StringIO
 from unittest.mock import Mock, patch
 
@@ -44,8 +45,8 @@ class CrearClienteApifyTests(unittest.TestCase):
         self.assertEqual(ACTOR_STORE_ID, "igolaizola/infojobs-scraper")
         self.assertEqual(TECNOEMPLEO_ACTOR_ID, "KRyguh0t4MhZMUGTQ")
         self.assertEqual(TECNOEMPLEO_ACTOR_STORE_ID, "blackfalcondata/tecnoempleo-scraper")
-        self.assertEqual(LINKEDIN_ACTOR_ID, "RIGGeqD6RqKmlVoQU")
-        self.assertEqual(LINKEDIN_ACTOR_STORE_ID, "valig/linkedin-jobs-scraper")
+        self.assertEqual(LINKEDIN_ACTOR_ID, "hKByXkMQaC5Qt9UMN")
+        self.assertEqual(LINKEDIN_ACTOR_STORE_ID, "curious_coder/linkedin-jobs-scraper")
         self.assertEqual(INDEED_ACTOR_ID, "BIeK7ZcYUrdxDgOEQ")
         self.assertEqual(INDEED_ACTOR_STORE_ID, "kaix/indeed-scraper")
         self.assertEqual(SPAIN_JOBS_ACTOR_ID, "pkRL2Qjbb12CMnyBX")
@@ -425,16 +426,17 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
         }
         cliente.dataset.return_value.iterate_items.return_value = iter([{"id": "job-1"}])
         entrada = {
-            "keywords": "helpdesk", "location": "Madrid", "datePosted": "r604800",
-            "titleInclude": ["helpdesk"], "limit": 10,
+            "keywords": "helpdesk", "location": "Madrid", "datePosted": "pastWeek",
+            "limitPerSource": 1, "autoConvertToAiSearch": True,
         }
         with patch.object(apify, "crear_cliente_apify", return_value=cliente):
-            resultado = ejecutar_actor_linkedin(entrada, max_items=10)
+            resultado = ejecutar_actor_linkedin(entrada, max_items=1)
         cliente.actor.assert_called_once_with(LINKEDIN_ACTOR_ID)
-        self.assertEqual(LINKEDIN_ACTOR_ID, "RIGGeqD6RqKmlVoQU")
+        self.assertEqual(LINKEDIN_ACTOR_ID, "hKByXkMQaC5Qt9UMN")
         cliente.actor.return_value.call.assert_called_once_with(
             run_input=entrada,
-            max_items=10,
+            max_items=1,
+            max_total_charge_usd=Decimal("0.003"),
             run_timeout=timedelta(minutes=4),
             wait_duration=timedelta(minutes=5),
         )
@@ -442,15 +444,28 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
         self.assertIs(input_transmitido, entrada)
         self.assertEqual(input_transmitido["keywords"], "helpdesk")
         cliente.dataset.assert_called_once_with("linkedin-dataset")
-        cliente.dataset.return_value.iterate_items.assert_called_once_with(limit=10)
+        cliente.dataset.return_value.iterate_items.assert_called_once_with(limit=1)
         self.assertEqual(resultado["records"], [{"id": "job-1"}])
+
+    def test_limite_monetario_invalido_se_rechaza_antes_de_crear_cliente(self) -> None:
+        for importe in (True, 0.003, Decimal("NaN"), Decimal("Infinity"), Decimal("0"), Decimal("-0.001")):
+            with self.subTest(importe=importe), patch.object(apify, "crear_cliente_apify") as crear:
+                with self.assertRaisesRegex(ValueError, "Decimal positivo y finito"):
+                    apify._ejecutar_actor(
+                        LINKEDIN_ACTOR_ID,
+                        {"limitPerSource": 1},
+                        1,
+                        max_total_charge_usd=importe,  # type: ignore[arg-type]
+                    )
+                crear.assert_not_called()
 
     def test_limite_incorrecto_se_rechaza_sin_cliente(self) -> None:
         with patch.object(apify, "crear_cliente_apify") as crear:
             with self.assertRaisesRegex(ValueError, "entre 1 y 10"):
-                ejecutar_actor_linkedin({"limit": 11}, max_items=11)
-            with self.assertRaisesRegex(ValueError, "coincidir"):
-                ejecutar_actor_linkedin({"limit": 4}, max_items=5)
+                ejecutar_actor_linkedin({"limitPerSource": 11}, max_items=11)
+            for max_items, actor_limit in ((5, 4), (1, 0), (1, -1), (True, 1), (1, True)):
+                with self.subTest(max_items=max_items, actor_limit=actor_limit), self.assertRaises(ValueError):
+                    ejecutar_actor_linkedin({"limitPerSource": actor_limit}, max_items=max_items)
         crear.assert_not_called()
 
     def test_estado_fallido_no_lee_dataset(self) -> None:
@@ -460,7 +475,7 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
         }
         with patch.object(apify, "crear_cliente_apify", return_value=cliente):
             with self.assertRaisesRegex(ApifyRunError, "estado FAILED") as error:
-                ejecutar_actor_linkedin({"limit": 10}, max_items=10)
+                ejecutar_actor_linkedin({"limitPerSource": 10}, max_items=10)
         self.assertIn("fase=run_status", str(error.exception))
         self.assertIn("tipo=ApifyRunError", str(error.exception))
         self.assertIn("estado=FAILED", str(error.exception))
@@ -476,7 +491,7 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
         )
         with patch.object(apify, "crear_cliente_apify", return_value=cliente):
             with self.assertRaises(ApifyRunError) as error:
-                ejecutar_actor_linkedin({"limit": 1}, max_items=1)
+                ejecutar_actor_linkedin({"limitPerSource": 1}, max_items=1)
         self.assertEqual(error.exception.diagnostico.fase, "dataset_read")
         self.assertEqual(error.exception.diagnostico.codigo_http, 503)
         self.assertEqual(error.exception.diagnostico.estado_actor, "SUCCEEDED")
@@ -497,7 +512,7 @@ class EjecutarActorLinkedInTests(unittest.TestCase):
         with patch.object(apify, "crear_cliente_apify", return_value=cliente):
             with self.assertRaises(ApifyRunError) as error:
                 ejecutar_actor_linkedin(
-                    {"keywords": "helpdesk", "limit": 1}, max_items=1
+                    {"keywords": "helpdesk", "limitPerSource": 1}, max_items=1
                 )
         self.assertEqual(error.exception.diagnostico.tipo_apify, "invalid-input")
         self.assertIn("apify_type=invalid-input", str(error.exception))
@@ -565,6 +580,12 @@ class EjecutarActorSpainJobsTests(unittest.TestCase):
                 ejecutar_actor_spain_jobs({"maxItems": 9}, max_items=10)
             with self.assertRaisesRegex(ValueError, "entre 1 y 10"):
                 ejecutar_actor_spain_jobs({"maxItems": 11}, max_items=11)
+            for input_limit, max_items in (
+                (True, 1), (False, 1), (0, 1), (-1, 1), (1, True), (1, False),
+                (1, 0), (1, -1),
+            ):
+                with self.subTest(input_limit=input_limit, max_items=max_items), self.assertRaises(ValueError):
+                    ejecutar_actor_spain_jobs({"maxItems": input_limit}, max_items=max_items)
         crear.assert_not_called()
 
 if __name__ == "__main__":

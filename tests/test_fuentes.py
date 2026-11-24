@@ -357,9 +357,9 @@ class AdaptadorLinkedInTests(unittest.TestCase):
         self.assertEqual(ejecutar.call_args.args[0], {
             "keywords": perfil["keywords"][0],
             "location": "Madrid",
-            "datePosted": opciones["datePosted"],
-            "limit": 10,
-            "titleInclude": perfil["keywords"],
+            "datePosted": "pastWeek",
+            "limitPerSource": 10,
+            "autoConvertToAiSearch": True,
         })
         self.assertIsInstance(ejecutar.call_args.args[0]["keywords"], str)
         self.assertTrue(ejecutar.call_args.args[0]["keywords"].strip())
@@ -375,7 +375,7 @@ class AdaptadorLinkedInTests(unittest.TestCase):
                 "location": "Madrid", "keywords": ["soporte"], "max_results_per_source": 10,
             }),
             patch("scripts.fuentes.adaptador_linkedin.cargar_configuracion_linkedin", return_value={
-                "datePosted": "r604800",
+                "datePosted": "r604800", "autoConvertToAiSearch": True,
             }),
             patch("scripts.fuentes.adaptador_linkedin.ejecutar_actor_linkedin", side_effect=ApifyRunError("Permisos insuficientes (HTTP 403).")),
         ):
