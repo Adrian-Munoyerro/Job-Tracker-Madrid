@@ -103,6 +103,44 @@ def _registrar_diagnostico_terminal(
     print(formatear_diagnostico_fuente(fuente_id, diagnostico), file=sys.stderr, flush=True)
 
 
+def _notificar_resultado_busqueda(resultado: ResultadoBusqueda) -> None:
+    """Notifica el estado final sin mezclar resultados fallidos y exitosos."""
+    error_historial = getattr(resultado, "error_historial", None)
+
+    if resultado.estado == "error":
+        ui.notify(resultado.error or "La búsqueda ha fallado.", type="negative")
+        if error_historial:
+            ui.notify(error_historial, type="warning")
+        return
+
+    if error_historial:
+        if resultado.error:
+            ui.notify(resultado.error, type="negative")
+        ui.notify(error_historial, type="warning")
+        return
+
+    if resultado.estado == "parcial":
+        ui.notify(
+            "Búsqueda parcial: algunas fuentes fallaron; se conservaron los resultados válidos.",
+            type="warning",
+        )
+        ui.navigate.to("/")
+        return
+
+    if resultado.estado == "exito" and not resultado.error:
+        ui.notify(
+            "Búsqueda terminada. El dashboard consultará el almacenamiento actualizado.",
+            type="positive",
+        )
+        ui.navigate.to("/")
+        return
+
+    ui.notify(
+        resultado.error or "La búsqueda terminó con un estado no reconocido.",
+        type="negative",
+    )
+
+
 def construir_modelo_dashboard(
     ofertas: list[dict[str, Any]] | None = None,
     *,
@@ -462,16 +500,7 @@ def _render_fuentes() -> None:
                         detalle += f" · {fuente.error}"
                     ui.label(f"{fuente.nombre}: {detalle}").classes("notice")
                     estados[fuente.fuente_id].set_text(fuente.estado)
-            if resultado.error:
-                ui.notify(resultado.error, type="negative")
-            if getattr(resultado, "error_historial", None):
-                ui.notify(resultado.error_historial, type="warning")
-            elif resultado.estado == "parcial":
-                ui.notify("Búsqueda parcial: algunas fuentes fallaron; se conservaron los resultados válidos.", type="warning")
-                ui.navigate.to("/")
-            else:
-                ui.notify("Búsqueda terminada. El dashboard consultará el almacenamiento actualizado.", type="positive")
-                ui.navigate.to("/")
+            _notificar_resultado_busqueda(resultado)
         finally:
             progress.set_visibility(False)
             boton.enable()

@@ -14,11 +14,15 @@ from scripts.historial_ejecuciones import consultar_ejecuciones, registrar_ejecu
 from scripts.fuentes.diagnosticos import diagnosticar_excepcion
 
 
-def resultado_busqueda(estado="exito", *, imported=None, error=None, fuentes=None, run_id=None):
+def resultado_busqueda(
+    estado="exito", *, imported=None, error=None, error_historial=None,
+    fuentes=None, run_id=None,
+):
     return SimpleNamespace(
         estado=estado,
         codigo_salida=0 if estado == "exito" else 1,
         error=error,
+        error_historial=error_historial,
         ofertas_importadas=imported or [],
         nuevas_ofertas=[{"title": "nueva"}],
         ofertas_actualizadas=[],
@@ -253,6 +257,75 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(parcial["estado"], "parcial")
         self.assertEqual(completo["estado"], "error")
+
+    def test_error_total_solo_muestra_notificacion_negativa(self):
+        resultado = resultado_busqueda("error", error="fallo total")
+        with (
+            patch.object(web_app.ui, "notify") as notificar,
+            patch.object(web_app.ui.navigate, "to") as navegar,
+        ):
+            web_app._notificar_resultado_busqueda(resultado)
+
+        notificar.assert_called_once_with("fallo total", type="negative")
+        navegar.assert_not_called()
+
+    def test_resultado_parcial_muestra_advertencia_sin_exito_completo(self):
+        resultado = resultado_busqueda("parcial")
+        with (
+            patch.object(web_app.ui, "notify") as notificar,
+            patch.object(web_app.ui.navigate, "to") as navegar,
+        ):
+            web_app._notificar_resultado_busqueda(resultado)
+
+        notificar.assert_called_once_with(
+            "Búsqueda parcial: algunas fuentes fallaron; se conservaron los resultados válidos.",
+            type="warning",
+        )
+        navegar.assert_called_once_with("/")
+
+    def test_exito_muestra_notificacion_positiva(self):
+        resultado = resultado_busqueda("exito")
+        with (
+            patch.object(web_app.ui, "notify") as notificar,
+            patch.object(web_app.ui.navigate, "to") as navegar,
+        ):
+            web_app._notificar_resultado_busqueda(resultado)
+
+        notificar.assert_called_once_with(
+            "Búsqueda terminada. El dashboard consultará el almacenamiento actualizado.",
+            type="positive",
+        )
+        navegar.assert_called_once_with("/")
+
+    def test_fallo_al_guardar_historial_no_muestra_exito(self):
+        resultado = resultado_busqueda(
+            "exito", error_historial="No se pudo guardar el historial."
+        )
+        with (
+            patch.object(web_app.ui, "notify") as notificar,
+            patch.object(web_app.ui.navigate, "to") as navegar,
+        ):
+            web_app._notificar_resultado_busqueda(resultado)
+
+        notificar.assert_called_once_with(
+            "No se pudo guardar el historial.", type="warning"
+        )
+        navegar.assert_not_called()
+
+    def test_fallo_historial_en_resultado_parcial_conserva_aviso(self):
+        resultado = resultado_busqueda(
+            "parcial", error_historial="No se pudo guardar el historial."
+        )
+        with (
+            patch.object(web_app.ui, "notify") as notificar,
+            patch.object(web_app.ui.navigate, "to") as navegar,
+        ):
+            web_app._notificar_resultado_busqueda(resultado)
+
+        notificar.assert_called_once_with(
+            "No se pudo guardar el historial.", type="warning"
+        )
+        navegar.assert_not_called()
 
     async def test_tras_busqueda_el_dashboard_vuelve_a_consultar_el_almacen(self):
         oferta = {"title": "Puesto actualizado", "company": "Empresa", "location": "Madrid"}

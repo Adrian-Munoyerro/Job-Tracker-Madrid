@@ -11,16 +11,23 @@ Reducir el tiempo dedicado a buscar y organizar ofertas laborales mediante la au
 
 El proyecto nace de una necesidad real: optimizar mi propia búsqueda de empleo en el sector IT.
 
-## Funcionalidades previstas
+## Funcionalidades disponibles
 
-- Importación de ofertas desde archivos JSON y CSV.
-- Integración con fuentes de datos y APIs autorizadas.
-- Normalización de información.
-- Filtrado por puesto, ubicación y tecnologías.
-- Detección de ofertas duplicadas.
-- Registro de oportunidades detectadas.
-- Seguimiento independiente de candidaturas enviadas.
-- Actualización de Excel y generación de copias de seguridad.
+- Importación y validación de ofertas desde JSON. La fuente JSON usa `entrada/ofertas_demo.json` si no se indica otro archivo.
+- Conectores registrados para InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs mediante Apify.
+- Normalización y validación de ofertas, con procedencia de su fuente.
+- Puntuación por preferencias y filtros de experiencia y antigüedad. Las fechas `YYYY-MM-DD` se comparan por días de calendario; los timestamps con zona horaria se comparan en UTC.
+- Deduplicación, almacenamiento persistente en JSON, historial de ejecuciones y decisiones/notas personales separadas.
+- Interfaz NiceGUI local para consultar ofertas y ejecuciones, seleccionar fuentes y usar una vista demo explícita.
+- Exportación opcional a Excel en un archivo de salida separado, con backup y verificación.
+
+Las fuentes externas requieren selección y confirmación explícitas. Sus ejecuciones pueden generar cargos; los permisos y el acceso efectivo dependen de la cuenta Apify y no se verifican por el registro local.
+
+### Validaciones pendientes
+
+- Revisar la relevancia de la consulta inicial de Tecnoempleo en una ejecución autorizada.
+- Completar pruebas visuales de la interfaz y validar la exportación sobre una copia de un libro real antes de usarla con datos personales.
+- Completar el empaquetado y la documentación de publicación del proyecto.
 
 ## Tecnologías
 
@@ -36,15 +43,42 @@ El proyecto nace de una necesidad real: optimizar mi propia búsqueda de empleo 
 
 El proyecto registra adaptadores independientes por fuente. `scripts/fuentes/orquestador.py`
 ejecuta solo las fuentes seleccionadas y recoge ofertas normalizadas y resultados individuales.
-`scripts/servicios/busqueda.py` coordina el caso de uso completo sin depender de una interfaz:
-carga configuración, ejecuta las fuentes solicitadas, persiste una vez, filtra y exporta si se pide.
-Devuelve un `ResultadoBusqueda` estructurado y no imprime ni termina el proceso. `scripts/main.py`
-es la interfaz CLI que interpreta argumentos y presenta ese resultado. Una futura interfaz NiceGUI
-podrá llamar al mismo servicio sin duplicar el pipeline.
+`scripts/servicios/busqueda.py` coordina el caso de uso sin depender de una interfaz: carga la
+configuración, ejecuta las fuentes solicitadas, persiste una vez, filtra y exporta si se pide.
+Devuelve un `ResultadoBusqueda` estructurado; la CLI (`scripts/main.py`) y la interfaz web consumen
+ese servicio. La exportación Excel está aislada en `scripts/exportar_excel.py`.
+
+`app.py` inicia NiceGUI y `scripts/web/app.py` registra las páginas: Dashboard (`/`), demostración
+ficticia (`/demo`), Ofertas (`/ofertas`), Fuentes (`/fuentes`) e Historial (`/historial`). Dashboard
+y Ofertas muestran datos persistidos; Fuentes permite elegir adaptadores individualmente; Historial
+muestra ejecuciones guardadas. El Explorador combina búsqueda y filtros y permite guardar decisiones
+y notas personales por separado. La aplicación escucha en `127.0.0.1:8080` sin recarga automática.
 
 ## Instalación
 
-Las instrucciones de instalación se completarán conforme se desarrolle la primera versión funcional.
+Requisitos: Windows, Python 3.14 y PowerShell. Desde la raíz del repositorio, crea el entorno virtual
+e instala las dependencias fijadas en `requirements.txt`:
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Las plantillas `config/config.example.json`, `config/busqueda.example.json` y las plantillas por
+fuente se usan automáticamente cuando no existen sus overrides locales. Para ejecutar fuentes de
+Apify, crea `.env` a partir de `.env.example` y configura allí `APIFY_TOKEN` sin compartirlo. `.env`
+y las configuraciones locales están excluidos de Git. JSON local no necesita token.
+
+Para iniciar la CLI con la entrada JSON de ejemplo o la interfaz local:
+
+```powershell
+.\.venv\Scripts\python.exe -m scripts.main
+.\.venv\Scripts\python.exe app.py
+```
+
+La primera orden usa `entrada/ofertas_demo.json` por defecto. La segunda inicia la interfaz en
+`http://127.0.0.1:8080`. Para ejecutar fuentes Apify, selecciónalas con `--fuentes` y añade
+`--confirm-run`; la interfaz web también solicita confirmación antes de iniciar fuentes externas.
 
 ## Uso
 
@@ -83,8 +117,8 @@ pueden combinar con `--fuentes`.
 Tecnoempleo usa `blackfalcondata/tecnoempleo-scraper`. `config/tecnoempleo.example.json` contiene
 solo opciones propias del proveedor; la ubicación, el término de búsqueda y el máximo se toman del
 perfil común. Las opciones locales de Tecnoempleo se guardan en `config/tecnoempleo.json`, ignorado
-por Git. El token Apify disponible puede estar restringido a InfoJobs, así que cada Actor externo
-debe autorizarse expresamente antes de su primera ejecución.
+por Git. El proyecto no consulta ni cambia permisos de Apify. Comprueba en Apify Console los
+permisos necesarios para cada Actor antes de ejecutarlo; su estado no se deduce de que esté registrado.
 
 ### Identificadores Apify
 
@@ -151,8 +185,11 @@ se traducen a `past24Hours`, `pastWeek` y `pastMonth`. El máximo coincide con
 adicionales ya no se aplican como filtros independientes de título. El Actor no documenta
 `titleInclude`, `titleExclude` ni `easyApply`, que no se envían. `under10Applicants` se conserva
 cuando está configurado. La salida adapta `link`, `postedAt`, `descriptionText`, `employmentType`,
-`salaryInfo` y `applicantsCount` al contrato común. La sustitución aún no se ha validado con una
-ejecución real; siguen pendientes de verificar en vivo los tipos y valores de salida del Actor.
+`salaryInfo` y `applicantsCount` al contrato común. Se ha comunicado una ejecución real satisfactoria:
+una oferta obtenida y normalizada, una nueva importada, cuatro peticiones y cero fallidas. En esa
+ejecución se configuró `maxTotalChargeUsd=0.003` como tope máximo de gasto; ese límite no indica que
+se cobrara dicho importe ni cuál fue el coste final. La observación confirma esa ejecución y no garantiza
+que todos los resultados futuros tengan los mismos valores o tipos.
 
 InfoJobs documenta un único campo `query` y no documenta operadores OR, por lo que usa el primer
 término del perfil, ubicación y límite en una sola ejecución. Tecnoempleo documenta `startUrls`:
@@ -169,9 +206,9 @@ Para seleccionar las cinco fuentes externas:
 .\.venv\Scripts\python.exe -m scripts.main --fuentes infojobs,tecnoempleo,linkedin,indeed,spain_jobs --confirm-run
 ```
 
-El token de Apify disponible puede estar restringido a InfoJobs. Antes de una primera ejecución
-real, LinkedIn debe ser autorizado explícitamente en Apify con permisos limitados. No se ampliaron
-permisos ni se ejecutó el Actor durante el desarrollo.
+El proyecto no comprueba ni modifica permisos de la cuenta Apify. La ejecución real satisfactoria
+comunicada para LinkedIn no demuestra el estado actual de permisos de los demás Actors; compruébalo
+en Apify Console antes de seleccionarlos.
 
 ## Interfaz web
 

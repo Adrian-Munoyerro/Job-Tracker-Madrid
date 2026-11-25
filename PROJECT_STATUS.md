@@ -1,6 +1,6 @@
 # Estado del proyecto — Job-Tracker-Madrid
 
-Actualizado el 19 de noviembre de 2026. Este documento refleja el código y las comprobaciones locales; no acredita disponibilidad externa de Apify.
+Actualizado el 24 de noviembre de 2026. Este documento refleja el código y las comprobaciones locales; no acredita disponibilidad externa ni el estado actual de la cuenta Apify.
 
 ## Objetivo y entorno
 
@@ -16,7 +16,7 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/fuentes/tecnoempleo.py` y `scripts/fuentes/adaptador_tecnoempleo.py`: normalizan el esquema documentado de Tecnoempleo, validan campos y delegan la ejecución al cliente Apify.
 - `scripts/fuentes/configuracion_tecnoempleo.py`: carga configuración de búsqueda propia, con una plantilla pública y un override local ignorado por Git; limita `maxResults` a 10.
 - `scripts/perfil_busqueda.py`: carga y valida el perfil compartido desde `config/busqueda.json` o su plantilla, incluyendo ubicación, términos y límite por fuente (1–10).
-- `scripts/fuentes/linkedin.py`, `configuracion_linkedin.py` y `adaptador_linkedin.py`: normaliza y ejecuta el Actor de LinkedIn con campos de procedencia; mantiene `workType` separado de modalidad y omite datos del recruiter.
+- `scripts/fuentes/linkedin.py`, `configuracion_linkedin.py` y `adaptador_linkedin.py`: ejecuta `curious_coder/linkedin-jobs-scraper`, adapta su input/output y conserva la procedencia. Extrae solo requisitos explícitos e inequívocos de experiencia mínima desde la descripción; no infiere modalidad.
 - `scripts/fuentes/apify.py`: crea cliente, comprueba InfoJobs y ejecuta los Actors permitidos con límites y errores sanitizados.
 - `scripts/fuentes/contratos.py`: define el contrato de adaptador, contexto y resultados por fuente.
 - `scripts/fuentes/registro.py`: registra InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs con descripción y políticas de confirmación/coste; admite hasta cinco conectores externos más JSON local, que no consume cupo externo.
@@ -37,7 +37,7 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 
 Para que Excel reciba las fechas de detección autoritativas, `persistir_ofertas()` conserva sus claves de retorno actuales y añade `nuevas_ofertas_con_metadatos` y `ofertas_actualizadas_con_metadatos`, con `first_seen_at` y `last_seen_at`.
 
-La antigüedad se calcula exclusivamente desde `published`, interpretando ISO 8601 con zona horaria y convirtiendo a UTC. `updated` no interviene. El límite `max_publication_age_days` descarta publicaciones que exceden el umbral. Un valor `null` desactiva ese descarte, pero una fecha ausente, inválida o sin zona permanece en revisión porque no puede verificarse como reciente. Las ofertas antiguas y pendientes se persisten antes de clasificarse.
+La antigüedad se calcula exclusivamente desde `published`; `updated` no interviene. Los timestamps ISO 8601 con zona se convierten a UTC y se comparan por duración. Las fechas ISO `YYYY-MM-DD`, que no incluyen hora ni zona, se comparan por días de calendario: con un límite de siete días, se admite una fecha de hace exactamente siete días y se descarta una de hace ocho. El límite `max_publication_age_days` descarta publicaciones que exceden el umbral. Un valor `null` desactiva ese descarte, pero una fecha ausente, inválida o un timestamp sin zona permanece en revisión. Las ofertas antiguas y pendientes se persisten antes de clasificarse.
 
 En modo Apify, `main.py` muestra Run ID, estado y que el procesamiento está pendiente inmediatamente tras recibir una ejecución exitosa. Si normalización o persistencia falla, esa salida conserva el Run ID y el proceso termina con error.
 
@@ -101,15 +101,17 @@ La configuración de opciones específicas de Tecnoempleo es independiente de lo
 
 `.env.example` es plantilla sin credenciales; `.env` es local e ignorado. Nunca mostrar sus valores. El almacenamiento vive en `data/ofertas_detectadas.json` y sus backups en `backups/`; ambos deben permanecer fuera de Git.
 
-Actor interno: `HlGZYxGXm8F3553Ji`. Actor Store: `igolaizola/infojobs-scraper`. El cliente usa el ID interno. No se ha iniciado una ejecución durante esta revisión.
+Actor interno: `HlGZYxGXm8F3553Ji`. Actor Store: `igolaizola/infojobs-scraper`. El cliente usa el ID interno. Se han comunicado ejecuciones históricas correctas de InfoJobs mediante API; esta actualización documental no comprueba el acceso actual.
 
-Los cinco ejecutores Apify separan `ACTOR_ID` interno (usado en `client.actor(...)`) de `ACTOR_STORE_ID` público (documentación y procedencia): InfoJobs `HlGZYxGXm8F3553Ji` / `igolaizola/infojobs-scraper`; Tecnoempleo `KRyguh0t4MhZMUGTQ` / `blackfalcondata/tecnoempleo-scraper`; LinkedIn `hKByXkMQaC5Qt9UMN` / `curious_coder/linkedin-jobs-scraper`; Indeed `BIeK7ZcYUrdxDgOEQ` / `kaix/indeed-scraper`; Spain Jobs `pkRL2Qjbb12CMnyBX` / `bibian/spain-jobs-scraper`. Los adaptadores y normalizadores conservan los Store IDs públicos en los metadatos de procedencia. Esta actualización no cambia permisos ni confirma el estado actual del token.
+Los cinco ejecutores Apify separan `ACTOR_ID` interno (usado en `client.actor(...)`) de `ACTOR_STORE_ID` público (documentación y procedencia): InfoJobs `HlGZYxGXm8F3553Ji` / `igolaizola/infojobs-scraper`; Tecnoempleo `KRyguh0t4MhZMUGTQ` / `blackfalcondata/tecnoempleo-scraper`; LinkedIn `hKByXkMQaC5Qt9UMN` / `curious_coder/linkedin-jobs-scraper`; Indeed `BIeK7ZcYUrdxDgOEQ` / `kaix/indeed-scraper`; Spain Jobs `pkRL2Qjbb12CMnyBX` / `bibian/spain-jobs-scraper`. Los adaptadores y normalizadores conservan los Store IDs públicos en los metadatos de procedencia. Los permisos se administran fuera del repositorio; el código no permite confirmar el estado actual de la cuenta.
 
-Tecnoempleo usa `blackfalcondata/tecnoempleo-scraper`, con cobro por ejecución y resultado. El normalizador conserva el esquema estructurado de salario; `descriptionText`/`description` se expone como `requirements` y las tecnologías se copian solo del array estructurado. La búsqueda inicial apunta a Madrid y soporte IT/sistemas con un máximo de diez resultados. No se ejecutó el Actor. El token existente está restringido a InfoJobs, así que Tecnoempleo necesitará autorización explícita antes de poder ejecutarse.
+Tecnoempleo usa `blackfalcondata/tecnoempleo-scraper`, con cobro por ejecución y resultado. El normalizador conserva el esquema estructurado de salario; `descriptionText`/`description` se expone como `requirements` y las tecnologías se copian solo del array estructurado. La búsqueda inicial apunta a Madrid y soporte IT/sistemas con un máximo de diez resultados. No se documenta aquí una ejecución real satisfactoria de Tecnoempleo; el estado de permisos debe comprobarse en Apify Console y no se infiere del código.
 
-Perfil comun: `config/busqueda.json` (ignorado por Git), con plantilla `config/busqueda.example.json`. Incluye ubicacion, palabras clave y limite total por fuente de 1-10. LinkedIn esta registrado con ID `linkedin` y Actor `curious_coder/linkedin-jobs-scraper`. Envia el primer termino como `keywords`, traduce `datePosted` a `past24Hours`, `pastWeek` o `pastMonth`, y envia `limitPerSource` igual a `max_items`; AI search esta habilitado por defecto y `under10Applicants` es opcional. Los terminos posteriores ya no se aplican como filtros independientes de titulo; `titleInclude`, `titleExclude` y `easyApply` no se envian. El normalizador adapta `link`, `postedAt`, `descriptionText`, `employmentType`, `salaryInfo` y `applicantsCount` al contrato comun. El limite local actual es una oferta. La configuracion especifica esta en `config/linkedin.example.json`, y el override `config/linkedin.json` tambien se ignora. El nuevo Actor no se ha validado mediante una ejecucion real; los tipos efectivos de salida siguen pendientes de confirmacion.
+Perfil común: `config/busqueda.json` (ignorado por Git), con plantilla `config/busqueda.example.json`. Incluye ubicación, palabras clave y límite total por fuente de 1–10. LinkedIn está registrado con ID `linkedin` y usa `curious_coder/linkedin-jobs-scraper` (ID interno `hKByXkMQaC5Qt9UMN`). Envía el primer término como `keywords`, traduce `datePosted` a `past24Hours`, `pastWeek` o `pastMonth`, y envía `limitPerSource` igual a `max_items`; AI search está habilitado por defecto y `under10Applicants` es opcional. Los términos posteriores ya no se aplican como filtros independientes de título; `titleInclude`, `titleExclude` y `easyApply` no se envían. El normalizador adapta `link`, `postedAt`, `descriptionText`, `employmentType`, `salaryInfo` y `applicantsCount` al contrato común. El límite local documentado es una oferta. La configuración específica está en `config/linkedin.example.json`, y el override `config/linkedin.json` también se ignora.
 
-InfoJobs documenta una sola `query` y no documenta OR; el adaptador usa el primer término del perfil en una ejecución. Tecnoempleo documenta `startUrls` como varias tareas de búsqueda dentro del mismo run, fusionadas y deduplicadas; se forman URL con `te` y `prov` desde las cinco frases y se aplica un `maxResults` total. LinkedIn usa el primer término con el Actor `curious_coder/linkedin-jobs-scraper`; no admite los filtros de título anteriores y no se ejecutó durante esta actualización. Ninguna fuente se ejecuta por cada palabra clave. Todos los Actors requieren selección y confirmación explícitas. Antes de una ejecución real habrá que confirmar permisos y validar el comportamiento y el esquema efectivo de salida del nuevo Actor.
+La última ejecución real de LinkedIn comunicada fue satisfactoria: obtuvo y normalizó una oferta, importó una oferta nueva y registró cuatro peticiones con cero fallidas. Esa ejecución transmitió `maxTotalChargeUsd=0.003` como tope máximo de gasto. El tope no demuestra que se cobrara ese importe ni cuál fue el cargo real. Esta evidencia corresponde a esa ejecución; no acredita el estado actual de permisos ni el comportamiento de todos los resultados futuros.
+
+InfoJobs documenta una sola `query` y no documenta OR; el adaptador usa el primer término del perfil en una ejecución. Tecnoempleo documenta `startUrls` como varias tareas de búsqueda dentro del mismo run, fusionadas y deduplicadas; se forman URL con `te` y `prov` desde las cinco frases y se aplica un `maxResults` total. LinkedIn usa el primer término con el Actor `curious_coder/linkedin-jobs-scraper`; no admite los filtros de título anteriores. Ninguna fuente se ejecuta por cada palabra clave. Todos los Actors requieren selección y confirmación explícitas. Una ejecución real satisfactoria de LinkedIn ha sido comunicada, aunque el estado actual de permisos debe verificarse por separado.
 
 ## Pruebas y estado Git
 
@@ -119,20 +121,19 @@ Ejecutar desde PowerShell:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Última suite completa: 327 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Las pruebas de fuentes externas usan mocks; no se ejecutó Apify.
+Última suite completa conocida: 370 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Esta cifra corresponde a una ejecución anterior; no se volvió a ejecutar la suite durante esta actualización documental. Las pruebas de fuentes externas usan mocks.
 
-Último commit observado antes de la integración del orquestador: `852dc03 feat: add configurable experience filtering`. Los cambios actuales no se han confirmado. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
+Último commit al actualizar este documento: `2e6a66a feat: stabilize Apify integrations and job filtering`. Esta actualización documental no está confirmada. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
 
 ## Pendiente
 
-1. Validar una extracción real solo con confirmación explícita y revisar sus resultados.
+1. Revisar ejecuciones adicionales de las fuentes externas y sus resultados; LinkedIn ya cuenta con una ejecución real satisfactoria comunicada.
 2. Probar deduplicación entre ejecuciones y fuentes con almacenamiento temporal.
 3. Si se desea validar con un libro real, hacerlo posteriormente sobre una copia de trabajo indicada por el usuario; esta implementación se verificó solo con libros ficticios y temporales.
-4. Añadir cupo actual de cinco conectores externos mediante adaptadores independientes y fuentes autorizadas.
-5. Revisar y, si se autoriza, ampliar el alcance del token Apify para Tecnoempleo; nunca cambiar permisos automáticamente.
-6. Validar la relevancia de la consulta inicial de Tecnoempleo con una ejecución aprobada, porque su semántica aún no se verificó en vivo.
-7. Probar visualmente el Explorador y el historial persistente con ejecuciones de prueba.
-8. Completar documentación de instalación y preparar publicación segura en GitHub.
+4. Verificar en Apify Console los permisos que necesite cada Actor antes de ejecutarlo; el proyecto no consulta ni cambia permisos automáticamente.
+5. Validar la relevancia de la consulta inicial de Tecnoempleo con una ejecución aprobada, porque su semántica aún no se verificó en vivo.
+6. Probar visualmente el Explorador y el historial persistente con ejecuciones de prueba.
+7. Completar documentación de instalación y preparar publicación segura en GitHub.
 
 ## Instrucciones para nuevas conversaciones
 
@@ -142,7 +143,7 @@ Leer primero `AGENTS.md` y este archivo; revisar `git status` y `git log`, verif
 
 Indeed quedó registrado como cuarto conector externo, antes de incorporar Spain Jobs; JSON no consume plaza externa. Los módulos `adaptador_indeed.py`, `indeed.py` y `configuracion_indeed.py` cargan el perfil común y una plantilla independiente `config/indeed.example.json`. El archivo local opcional `config/indeed.json` está excluido de Git. El adaptador compone una sola consulta avanzada OR de títulos, limita el run y el dataset al máximo del perfil (hasta diez), requiere `--confirm-run`, delega ejecución/errores al cliente Apify compartido y normaliza con validación del contrato común. El registro dinámico hace que CLI y NiceGUI descubran Indeed sin ramas específicas de interfaz.
 
-El Actor configurado es `kaix/indeed-scraper`. La documentación del proveedor publica precio por resultado y pueden añadirse consumo de plataforma/proxy. No se ejecutó el Actor ni se hicieron llamadas API; el token actual puede no tener acceso y no se cambiaron credenciales ni permisos. Las pruebas usan fixtures ficticios y mocks. Suite completa tras la incorporación: 327 pruebas aprobadas.
+El Actor configurado es `kaix/indeed-scraper`. La documentación del proveedor publica precio por resultado y pueden añadirse consumo de plataforma/proxy. No se documenta aquí una ejecución real de Indeed. El estado de permisos se comprueba fuera del repositorio y no se infiere del código. Las pruebas usan fixtures ficticios y mocks.
 
 ## Spain Jobs Scraper (quinta fuente externa)
 
@@ -151,5 +152,3 @@ El registro incorpora `spain_jobs` después de InfoJobs, Tecnoempleo, LinkedIn e
 El normalizador conserva `source` (dominio del portal), `sourceId`, el ID compuesto, fechas ISO y campos salariales; URL y campos obligatorios se validan. `remote` solo se convierte para `remote`, `hybrid` y `onsite`; `unknown` se omite. Si Empléate no publica empresa y marca confidencialidad, se usa `Empresa no publicada` y se guarda el indicador. `validThrough` se conserva como dato de origen, sin interpretarlo como caducidad.
 
 El Actor es comunitario, con poco uso y reciente; no se considera probado en producción. Su precio publicado parte de 0,96 USD por 1.000 anuncios. No se ejecutó ni se consumieron créditos. El ID interno confirmado desde Apify Console está en la tabla anterior y es el que utiliza el ejecutor; el Store ID permanece como referencia pública. No se modificaron permisos. Quedan registradas las cinco plazas externas; añadir otro portal requerirá sustituir o reconfigurar una plaza.
-
-Suite completa tras esta incorporación: 327 pruebas aprobadas.
