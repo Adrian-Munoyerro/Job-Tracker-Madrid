@@ -88,6 +88,26 @@ class ExploradorOfertasTests(unittest.TestCase):
         self.assertEqual(filas[0]["safe_url"], oferta["url"])
         self.assertEqual(filas[0]["offer"], oferta)
 
+    def test_fila_expone_intenciones_personales_para_la_ficha(self):
+        oferta = {
+            "source": "portal", "source_id": "intent", "url": "https://jobs.test/intent",
+            "company": "Empresa", "title": "Helpdesk", "location": "Madrid",
+        }
+        config = {"locations": [], "job_titles": [], "technologies": [], "modalities": [], "minimum_score": 1}
+        personal = {
+            "schema_version": 1,
+            "decisions": {
+                "source:portal:intent": {
+                    "decision": "interesante", "notes": "nota ficticia",
+                    "estado_candidatura": "preparando",
+                    "estado_candidatura_intencion": "set", "notas_intencion": "preserve",
+                }
+            },
+        }
+        filas = construir_filas_explorador([oferta], config, personal)
+        self.assertEqual(filas[0]["application_status_intent"], "set")
+        self.assertEqual(filas[0]["notes_intent"], "preserve")
+
     def test_validacion_enlaces_externos_http_https_y_rechazo_de_protocolos_inseguros(self):
         self.assertEqual(validar_enlace_externo("https://jobs.test/a"), "https://jobs.test/a")
         self.assertEqual(validar_enlace_externo("http://jobs.test/a"), "http://jobs.test/a")

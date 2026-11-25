@@ -31,11 +31,17 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/consultar_ofertas.py`: consultas de solo lectura del almacenamiento persistente; devuelve ofertas con `first_seen_at`, `last_seen_at` y procedencias, y detecciones ordenadas por fecha. No escribe ni cambia el esquema.
 - `scripts/historial_ejecuciones.py`: registra resúmenes de ejecuciones en `data/historial_ejecuciones.json`, con validación, identificadores únicos, orden temporal, bloqueo y reemplazo atómico. No conserva ofertas ni errores sin sanitizar.
 - `scripts/decisiones_ofertas.py`: almacena decisiones y notas personales en un JSON independiente, con escritura atómica e identidad por fuente/ID o URL normalizada.
+- `scripts/configuracion_excel.py`: guarda localmente las rutas original/salida; `config/excel.json` está excluido de Git y las rutas relativas se interpretan desde la raíz.
+- `scripts/sincronizar_excel.py`: exporta el conjunto persistido con estado de candidatura, decisión y notas desde el JSON; fallos de Excel conservan el JSON y dejan un indicador de reintento sin almacenar errores sensibles.
 - `scripts/web/explorador_ofertas.py`: prepara filas reales, combina búsquedas y filtros, ordena resultados y valida enlaces externos.
 - `app.py` y `scripts/web/`: interfaz NiceGUI 4.0.0 conectada al servicio de búsqueda y al almacenamiento. Las fuentes se seleccionan individualmente; los Actors facturables requieren confirmación explícita. Dashboard y Ofertas usan datos persistidos; el Historial lee las ejecuciones completas desde JSON, incluso después de reiniciar. Las notas/decisiones personales permanecen separadas. Vista demo solo en `/demo`. Escucha en `127.0.0.1:8080`, sin recarga automática.
-- `scripts/exportar_excel.py`: exporta las categorías del filtrador a una hoja separada, conserva anotaciones personales y trabaja sobre una salida distinta del original con verificación, backup y reemplazo atómico.
+- `scripts/exportar_excel.py`: exporta las categorías a una hoja separada, aplica intenciones `preserve`/`set`/`clear` a estado de candidatura y notas, crea backups y verifica/reemplaza atómicamente la salida sin escribir sobre el original. Al migrar la antigua columna `Estado personal`, archiva sus valores como `Estado personal anterior (sin clasificar)` sin inferir su significado.
 
 Para que Excel reciba las fechas de detección autoritativas, `persistir_ofertas()` conserva sus claves de retorno actuales y añade `nuevas_ofertas_con_metadatos` y `ofertas_actualizadas_con_metadatos`, con `first_seen_at` y `last_seen_at`.
+
+NiceGUI es la interfaz principal de gestión. En Fuentes se configuran las rutas del libro original y de la copia de trabajo. Tras búsquedas persistidas y al cambiar una decisión, estado de candidatura o nota, se sincroniza el almacenamiento de ofertas mediante `scripts/sincronizar_excel.py`; al editar datos personales, JSON se guarda antes que Excel. Los fallos de Excel no revierten JSON: se conserva `excel_sync_pending` y la ficha permite reintentar. Para estado de candidatura y notas se registra la intención `preserve`, `set` o `clear`; un campo vacío por sí solo nunca ordena borrar. Los registros anteriores sin intención se interpretan conservadoramente (vacío como `preserve`, no vacío como `set`). Excel sigue siendo una copia de consulta unidireccional y las sincronizaciones repetidas actualizan filas sin duplicarlas.
+
+Las rutas se guardan en `config/excel.json` (ignorado por Git), basado en la plantilla vacía `config/excel.example.json`. No hay una ruta personal predeterminada. Las rutas relativas parten de la raíz del proyecto y original/salida deben ser distintos. El original se usa solo como fuente de copia. La hoja de salida con el esquema previo conserva su antigua columna `Estado personal` como `Estado personal anterior (sin clasificar)` y deja vacío el nuevo estado de candidatura; no se infiere el significado de anotaciones históricas.
 
 La antigüedad se calcula exclusivamente desde `published`; `updated` no interviene. Los timestamps ISO 8601 con zona se convierten a UTC y se comparan por duración. Las fechas ISO `YYYY-MM-DD`, que no incluyen hora ni zona, se comparan por días de calendario: con un límite de siete días, se admite una fecha de hace exactamente siete días y se descarta una de hace ocho. El límite `max_publication_age_days` descarta publicaciones que exceden el umbral. Un valor `null` desactiva ese descarte, pero una fecha ausente, inválida o un timestamp sin zona permanece en revisión. Las ofertas antiguas y pendientes se persisten antes de clasificarse.
 
@@ -121,18 +127,18 @@ Ejecutar desde PowerShell:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Tras el cambio del límite económico de Spain Jobs se ejecutaron 25 pruebas dirigidas a los ejecutores de las fuentes y la suite completa con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: 376 pruebas aprobadas, sin fallos. Estas cifras corresponden a esa validación posterior al cambio; no se volvieron a ejecutar pruebas durante esta actualización documental. Las pruebas de fuentes externas usan mocks.
+Tras la corrección de intenciones explícitas NiceGUI-Excel se ejecutó la suite completa: 422 pruebas aprobadas, sin fallos. La validación usó datos ficticios y libros temporales; no se abrió el libro personal ni se ejecutaron Actors.
 
-Último commit al actualizar este documento: `606f621 fix: stabilize source notifications and update documentation`. Esta actualización documental no está confirmada. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
+Último commit anterior a esta integración: `97c99ab feat: improve offer deduplication and Spain Jobs integration`. Los cambios actuales de sincronización y documentación están pendientes en el árbol de trabajo; no se ha creado ningún commit.
 
 ## Pendiente
 
 1. Revisar ejecuciones adicionales de las fuentes externas y sus resultados; LinkedIn y Spain Jobs cuentan con una ejecución real satisfactoria comunicada.
 2. Probar deduplicación entre ejecuciones y fuentes con almacenamiento temporal.
-3. Si se desea validar con un libro real, hacerlo posteriormente sobre una copia de trabajo indicada por el usuario; esta implementación se verificó solo con libros ficticios y temporales.
+3. Configurar las rutas desde NiceGUI y validar posteriormente con una copia de trabajo indicada por el usuario; esta integración se probó solo con libros ficticios y temporales.
 4. Verificar en Apify Console los permisos que necesite cada Actor antes de ejecutarlo; el proyecto no consulta ni cambia permisos automáticamente.
 5. Validar la relevancia de la consulta inicial de Tecnoempleo con una ejecución aprobada, porque su semántica aún no se verificó en vivo.
-6. Probar visualmente el Explorador y el historial persistente con ejecuciones de prueba.
+6. Probar visualmente el Explorador, la configuración Excel, la ficha de oferta y el historial en navegador local.
 7. Completar documentación de instalación y preparar publicación segura en GitHub.
 
 ## Instrucciones para nuevas conversaciones

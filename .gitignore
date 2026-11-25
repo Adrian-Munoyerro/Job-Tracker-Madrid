@@ -12,7 +12,11 @@ config/linkedin.json
 config/tecnoempleo.json
 config/indeed.json
 config/spain_jobs.json
+config/excel.json
 data/
+!data/
+data/*
+!data/plantilla_excel_base.xlsx
 backups/
 salida/
 *.log

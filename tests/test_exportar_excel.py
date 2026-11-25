@@ -206,6 +206,8 @@ class ExportarOfertasExcelTests(unittest.TestCase):
         self.assertEqual(hoja["T2"].value, "actor-ficticio")
         self.assertIsNone(hoja["U2"].value)
         self.assertIsNone(hoja["V2"].value)
+        self.assertEqual(hoja["W1"].value, "Decisión personal")
+        self.assertIsNone(hoja["W2"].value)
         tabla = hoja.tables["OfertasDetectadasTable"]
         self.assertEqual(tuple(col.name for col in tabla.tableColumns)[0], "ID fuente")
         self.assertEqual(tabla.autoFilter.ref, tabla.ref)
@@ -268,6 +270,98 @@ class ExportarOfertasExcelTests(unittest.TestCase):
         self.assertEqual(hoja["V2"].value, "Nota ficticia privada")
         self.assertEqual(hoja["M2"].value, primera_fecha)
         self.assertEqual(hoja["N2"].value.isoformat(), "2026-11-18T12:00:00")
+
+    def test_sincroniza_estado_decision_y_notas_sin_borrar_valores_vacios(self) -> None:
+        oferta = _oferta(_datos_personales={
+            "estado_candidatura": "enviada", "decision": "interesante",
+            "notas": "Nota JSON ficticia", "decision_definida": True,
+        })
+        exportar_ofertas_excel(self.original, self.salida, _resultados(oferta))
+        libro = load_workbook(self.salida, data_only=False)
+        hoja = libro["Ofertas detectadas"]
+        hoja["U2"] = "Entrevista"
+        hoja["V2"] = "Nota Excel existente"
+        hoja["W2"] = "descartada"
+        libro.save(self.salida)
+        libro.close()
+
+        vacia = _oferta(_datos_personales={
+            "estado_candidatura": "", "decision": "sin_revisar",
+            "notas": "", "decision_definida": False,
+        })
+        resultado = exportar_ofertas_excel(self.original, self.salida, _resultados(vacia))
+        self.assertEqual(resultado["campos_personales_preservados"], 3)
+        libro = load_workbook(self.salida, data_only=False)
+        self.addCleanup(libro.close)
+        hoja = libro["Ofertas detectadas"]
+        self.assertEqual(hoja["U2"].value, "Entrevista")
+        self.assertEqual(hoja["V2"].value, "Nota Excel existente")
+        self.assertEqual(hoja["W2"].value, "descartada")
+
+        establecer = _oferta(_datos_personales={
+            "estado_candidatura": "rechazada", "estado_candidatura_intencion": "set",
+            "decision": "interesante", "decision_definida": True,
+            "notas": "Nota JSON actualizada", "notas_intencion": "set",
+        })
+        exportar_ofertas_excel(self.original, self.salida, _resultados(establecer))
+        libro = load_workbook(self.salida, data_only=False)
+        self.addCleanup(libro.close)
+        self.assertEqual(libro["Ofertas detectadas"]["U2"].value, "rechazada")
+        self.assertEqual(libro["Ofertas detectadas"]["V2"].value, "Nota JSON actualizada")
+
+        borrar = _oferta(_datos_personales={
+            "estado_candidatura": "", "estado_candidatura_intencion": "clear",
+            "decision": "sin_revisar", "decision_definida": False,
+            "notas": "", "notas_intencion": "clear",
+        })
+        resultado = exportar_ofertas_excel(self.original, self.salida, _resultados(borrar))
+        self.assertEqual(resultado["actualizadas"], 1)
+        # Repetir clear es idempotente: continúa borrado y no añade filas.
+        exportar_ofertas_excel(self.original, self.salida, _resultados(borrar))
+        libro = load_workbook(self.salida, data_only=False)
+        self.addCleanup(libro.close)
+        hoja = libro["Ofertas detectadas"]
+        self.assertIsNone(hoja["U2"].value)
+        self.assertIsNone(hoja["V2"].value)
+        self.assertEqual(hoja.max_row, 2)
+
+    def test_exportaciones_repetidas_actualizan_la_misma_fila(self) -> None:
+        exportar_ofertas_excel(self.original, self.salida, _resultados(_oferta()))
+        resultado = exportar_ofertas_excel(self.original, self.salida, _resultados(_oferta()))
+        self.assertEqual(resultado["nuevas"], 0)
+        self.assertEqual(resultado["actualizadas"], 1)
+        libro = load_workbook(self.salida, data_only=False)
+        self.addCleanup(libro.close)
+        self.assertEqual(libro["Ofertas detectadas"].max_row, 2)
+
+    def test_migra_cabeceras_anteriores_sin_perder_estado_ni_notas(self) -> None:
+        exportar_ofertas_excel(self.original, self.salida, _resultados(_oferta()))
+        libro = load_workbook(self.salida, data_only=False)
+        hoja = libro["Ofertas detectadas"]
+        hoja["U2"] = "Entrevista existente"
+        hoja["V2"] = "Nota que debe conservarse"
+        hoja["W1"] = None
+        hoja["X1"] = None
+        hoja["X2"] = None
+        del hoja.tables["OfertasDetectadasTable"]
+        tabla_anterior = Table(displayName="OfertasDetectadasTable", ref="A1:V2")
+        hoja.add_table(tabla_anterior)
+        # Reproduce el esquema previo: la antigua columna personal no tenía
+        # semántica suficientemente clara para convertirla en candidatura.
+        hoja["U1"] = "Estado personal"
+        libro.save(self.salida)
+        libro.close()
+
+        exportar_ofertas_excel(self.original, self.salida, _resultados(_oferta()))
+        libro = load_workbook(self.salida, data_only=False)
+        self.addCleanup(libro.close)
+        hoja = libro["Ofertas detectadas"]
+        self.assertEqual(hoja["U1"].value, "Estado de candidatura")
+        self.assertEqual(hoja["V2"].value, "Nota que debe conservarse")
+        self.assertIsNone(hoja["U2"].value)
+        self.assertEqual(hoja["W1"].value, "Decisión personal")
+        self.assertEqual(hoja["X1"].value, "Estado personal anterior (sin clasificar)")
+        self.assertEqual(hoja["X2"].value, "Entrevista existente")
 
     def test_usa_url_normalizada_si_falta_identificador(self) -> None:
         original = _oferta(source_id=None, url="https://example.invalid/job/1?utm_source=a")

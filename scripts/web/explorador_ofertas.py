@@ -18,6 +18,16 @@ DECISIONES = {
     "en_seguimiento": "En seguimiento",
     "descartada": "Descartada",
 }
+ESTADOS_CANDIDATURA = {
+    "": "Sin indicar",
+    "no_iniciada": "No iniciada",
+    "preparando": "Preparando candidatura",
+    "enviada": "Candidatura enviada",
+    "entrevista": "Entrevista",
+    "oferta": "Oferta recibida",
+    "rechazada": "Rechazada",
+    "retirada": "Retirada",
+}
 
 
 def _normalizar_busqueda(valor: str) -> str:
@@ -88,7 +98,14 @@ def construir_filas_explorador(
                 "classification_key": categoria,
                 "personal_decision": decision["decision"],
                 "personal_decision_label": DECISIONES[decision["decision"]],
+                "application_status": decision.get("estado_candidatura", ""),
+                "application_status_label": ESTADOS_CANDIDATURA.get(
+                    decision.get("estado_candidatura", ""), "Sin indicar"
+                ),
+                "application_status_intent": decision.get("estado_candidatura_intencion", "preserve"),
                 "notes": decision["notes"],
+                "notes_intent": decision.get("notas_intencion", "preserve"),
+                "excel_sync_pending": decision.get("excel_sync_pending", False),
                 "requirements": requirements,
                 "url": oferta.get("url"),
                 "safe_url": validar_enlace_externo(oferta.get("url")),

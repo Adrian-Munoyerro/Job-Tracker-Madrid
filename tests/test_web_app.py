@@ -1,13 +1,13 @@
 """Pruebas de la capa web sin levantar NiceGUI ni contactar fuentes externas."""
 
 import asyncio
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, contextmanager, redirect_stderr, redirect_stdout
 import io
 from pathlib import Path
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
 from scripts.web import app as web_app
 from scripts.historial_ejecuciones import consultar_ejecuciones, registrar_ejecucion
@@ -29,6 +29,191 @@ def resultado_busqueda(
         resultados_fuentes=fuentes or [],
         metadatos_ejecucion={"infojobs": {"run_id": run_id}} if run_id else {},
     )
+
+
+class ComponenteUiFalso:
+    """Componente mínimo para probar el renderizado sin levantar NiceGUI."""
+
+    def __init__(self, texto="", value=None, **kwargs):
+        self.text = str(texto)
+        self.value = value
+        self.kwargs = kwargs
+        self.class_calls = []
+        self.slots = []
+        self.callback_click = kwargs.get("on_click")
+        self.callback_cambio = None
+        self.disabled = False
+        self.visible = True
+        self.answer = False
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def __await__(self):
+        async def esperar():
+            return self.answer
+        return esperar().__await__()
+
+    def classes(self, *args, **kwargs):
+        self.class_calls.append((args, kwargs))
+        return self
+
+    def props(self, *_args, **_kwargs):
+        return self
+
+    def set_text(self, texto):
+        self.text = texto
+        return self
+
+    def set_visibility(self, visible):
+        self.visible = visible
+
+    def clear(self):
+        self.slots.clear()
+
+    def on_value_change(self, callback):
+        self.callback_cambio = callback
+        return self
+
+    def on_click(self, callback):
+        self.callback_click = callback
+        return self
+
+    def disable(self):
+        self.disabled = True
+
+    def enable(self):
+        self.disabled = False
+
+    def submit(self, answer):
+        self.answer = answer
+
+
+@contextmanager
+def pagina_historial_falsa(ejecuciones):
+    """Renderiza Historial con componentes simulados y sin consultar almacenamiento real."""
+    etiquetas = []
+    botones = []
+
+    def componente(*args, **kwargs):
+        texto = args[0] if args else ""
+        return ComponenteUiFalso(texto, **kwargs)
+
+    def crear_etiqueta(*args, **kwargs):
+        item = componente(*args, **kwargs)
+        etiquetas.append(item)
+        return item
+
+    def crear_boton(*args, **kwargs):
+        item = componente(*args, **kwargs)
+        botones.append(item)
+        return item
+
+    with (
+        patch.object(web_app, "construir_modelo_historial", return_value={"executions": ejecuciones}),
+        patch.object(web_app.ui, "element", side_effect=componente),
+        patch.object(web_app.ui, "row", side_effect=componente),
+        patch.object(web_app.ui, "column", side_effect=componente),
+        patch.object(web_app.ui, "label", side_effect=crear_etiqueta),
+        patch.object(web_app.ui, "button", side_effect=crear_boton),
+    ):
+        web_app._render_historial()
+        yield {"labels": etiquetas, "buttons": botones}
+
+
+@contextmanager
+def pagina_fuentes_falsa(*, rutas_excel=None, respuesta_busqueda=None):
+    """Renderiza Fuentes con todos los accesos de escritura/ejecución simulados."""
+    controles = {
+        "elementos": [], "labels": [], "checkboxes": [], "botones": [],
+        "inputs": [], "spinners": [],
+    }
+
+    def guardar(lista, componente):
+        lista.append(componente)
+        return componente
+
+    def crear_componente(*args, **kwargs):
+        texto = args[0] if args else ""
+        return ComponenteUiFalso(texto, **kwargs)
+
+    def crear_label(*args, **kwargs):
+        return guardar(controles["labels"], crear_componente(*args, **kwargs))
+
+    def crear_checkbox(*args, **kwargs):
+        return guardar(controles["checkboxes"], crear_componente(*args, **kwargs))
+
+    def crear_boton(*args, **kwargs):
+        return guardar(controles["botones"], crear_componente(*args, **kwargs))
+
+    def crear_input(*args, **kwargs):
+        return guardar(controles["inputs"], crear_componente(*args, **kwargs))
+
+    respuesta = respuesta_busqueda or {"estado": "error", "mensaje": "resultado simulado"}
+    with ExitStack() as stack:
+        for nombre in ("element", "row", "column", "card"):
+            stack.enter_context(
+                patch.object(
+                    web_app.ui, nombre,
+                    side_effect=lambda *_args, **_kwargs: guardar(controles["elementos"], ComponenteUiFalso()),
+                )
+            )
+        stack.enter_context(patch.object(web_app.ui, "label", side_effect=crear_label))
+        stack.enter_context(patch.object(web_app.ui, "checkbox", side_effect=crear_checkbox))
+        stack.enter_context(patch.object(web_app.ui, "button", side_effect=crear_boton))
+        stack.enter_context(patch.object(web_app.ui, "input", side_effect=crear_input))
+        stack.enter_context(
+            patch.object(
+                web_app.ui, "spinner",
+                side_effect=lambda *_args, **_kwargs: guardar(controles["spinners"], ComponenteUiFalso()),
+            )
+        )
+        dialog = ComponenteUiFalso()
+        stack.enter_context(patch.object(web_app.ui, "dialog", return_value=dialog))
+        stack.enter_context(patch.object(web_app.ui, "notify"))
+        stack.enter_context(patch.object(web_app.ui.navigate, "to"))
+        stack.enter_context(
+            patch.object(
+                web_app, "cargar_perfil_busqueda",
+                return_value={"location": "Madrid", "keywords": ["término privado"], "max_results_per_source": 4},
+            )
+        )
+        stack.enter_context(
+            patch.object(
+                web_app, "cargar_configuracion_excel",
+                return_value=rutas_excel or {"original": None, "salida": None},
+            )
+        )
+        guardar_excel = stack.enter_context(patch.object(web_app, "guardar_configuracion_excel"))
+        ejecutar = stack.enter_context(
+            patch.object(web_app, "ejecutar_busqueda_desde_ui", new_callable=AsyncMock, return_value=respuesta)
+        )
+        stack.enter_context(patch.object(web_app, "_notificar_resultado_busqueda"))
+        web_app._render_fuentes()
+        botones = {boton.text: boton for boton in controles["botones"]}
+        entradas = {entrada.text: entrada for entrada in controles["inputs"]}
+        checkboxes = dict(zip(web_app.REGISTRO_FUENTES.ids, controles["checkboxes"]))
+        estados = [
+            etiqueta for etiqueta in controles["labels"]
+            if any("sources-selection-state" in str(classes) for classes, _ in etiqueta.class_calls)
+        ]
+        estado_general = next(
+            etiqueta for etiqueta in controles["labels"]
+            if any("sources-search-status" in str(classes) for classes, _ in etiqueta.class_calls)
+        )
+        resumen = next(
+            etiqueta for etiqueta in controles["labels"]
+            if any("sources-selection-summary" in str(classes) for classes, _ in etiqueta.class_calls)
+        )
+        yield {
+            **controles, "dialog": dialog, "botones_por_texto": botones,
+            "inputs_por_texto": entradas, "checkboxes_por_id": checkboxes,
+            "estados_seleccion": estados, "estado_general": estado_general,
+            "resumen": resumen, "guardar_excel": guardar_excel, "ejecutar": ejecutar,
+        }
 
 
 class WebDataTests(unittest.TestCase):
@@ -70,6 +255,264 @@ class WebDataTests(unittest.TestCase):
         self.assertEqual(metricas["Ofertas relevantes"], "1")
         self.assertEqual(modelo["offers"][0]["score"], 5)
         self.assertFalse(modelo["is_demo"])
+
+    def test_dashboard_conserva_ofertas_fuentes_y_ultimas_ejecuciones(self):
+        oferta = {
+            "source_id": "oferta-1", "title": "Técnico de soporte",
+            "company": "Empresa de prueba", "location": "Madrid",
+            "modality": "Híbrido", "source": "infojobs",
+        }
+        ejecucion = {
+            "execution_id": "run-1", "started_at": "2026-11-24T10:00:00+00:00",
+            "status": "success", "offers_obtained": 2, "duration_seconds": 3.5,
+            "selected_sources": ["infojobs"],
+            "source_results": [{
+                "name": "InfoJobs", "status": "success", "offer_count": 2,
+                "duration_seconds": 3.0, "error": None,
+            }],
+        }
+        clasificacion = {
+            "relevantes": [{"oferta": oferta, "puntuacion": 6, "motivos": []}],
+            "pendientes_revision": [], "descartadas": [],
+        }
+        with (
+            patch.object(web_app, "consultar_ofertas", return_value=[oferta]),
+            patch.object(web_app, "leer_decisiones", return_value={"schema_version": 1, "decisions": {}}),
+            patch.object(web_app, "consultar_ejecuciones", return_value=[ejecucion]),
+            patch.object(web_app, "cargar_configuracion", return_value={}),
+            patch.object(web_app, "filtrar_ofertas", return_value=clasificacion),
+        ):
+            modelo = web_app.construir_modelo_dashboard()
+
+        self.assertEqual(modelo["offers"][0]["title"], oferta["title"])
+        self.assertEqual(modelo["offers"][0]["score"], 6)
+        self.assertEqual(modelo["offers"][0]["source"], "infojobs")
+        self.assertEqual(
+            {fuente["name"] for fuente in modelo["sources"]},
+            {fuente.nombre for fuente in web_app.obtener_fuentes_disponibles()},
+        )
+        self.assertEqual(len(modelo["runs"]), 1)
+        self.assertEqual(modelo["runs"][0]["source"], "infojobs")
+        self.assertEqual(modelo["runs"][0]["state"], "success")
+        self.assertEqual(modelo["runs"][0]["count"], 2)
+        self.assertEqual(modelo["runs"][0]["sources"][0]["name"], "InfoJobs")
+
+    def test_columnas_dashboard_conservan_datos_y_orden(self):
+        columnas = web_app._columnas_ofertas()
+        self.assertEqual(
+            [columna["field"] for columna in columnas],
+            ["title", "company", "location", "modality", "source", "score"],
+        )
+        self.assertEqual(len(columnas), 6)
+        self.assertTrue(all("label" in columna for columna in columnas))
+
+    def test_dashboard_conserva_enlaces_y_acciones_de_navegacion(self):
+        ofertas = [{"id": "1", "title": "Puesto"}]
+        modelo = {
+            "is_demo": False, "notice": "Datos locales", "metrics": [],
+            "offers": ofertas, "sources": [], "runs": [],
+        }
+        with (
+            patch.object(web_app, "construir_modelo_dashboard", return_value=modelo),
+            patch.object(web_app, "_mostrar_tabla") as mostrar_tabla,
+            patch.object(web_app, "_sidebar"),
+            patch.object(web_app.ui, "add_head_html"),
+            patch.object(web_app.ui, "element", return_value=MagicMock()),
+            patch.object(web_app.ui, "row", return_value=MagicMock()),
+            patch.object(web_app.ui, "column", return_value=MagicMock()),
+            patch.object(web_app.ui, "label", return_value=MagicMock()),
+            patch.object(web_app.ui, "link", return_value=MagicMock()) as link,
+            patch.object(web_app.ui, "button", return_value=MagicMock()) as button,
+        ):
+            web_app._page_frame("dashboard", "Dashboard", "Resumen", lambda: None)
+            web_app._render_dashboard()
+
+        mostrar_tabla.assert_called_once_with(ofertas)
+        self.assertEqual({llamada.args[1] for llamada in link.call_args_list}, {"/ofertas", "/fuentes"})
+        callbacks = {llamada.args[0]: llamada.kwargs["on_click"] for llamada in button.call_args_list}
+        self.assertEqual(set(callbacks), {"Vista demo", "Configurar fuentes"})
+        self.assertTrue(all(callable(callback) for callback in callbacks.values()))
+
+    def test_estados_dashboard_tienen_clases_visuales_estables(self):
+        self.assertEqual(web_app._clase_estado_dashboard("SUCCEEDED"), "dashboard-status-success")
+        self.assertEqual(web_app._clase_estado_dashboard("partial"), "dashboard-status-partial")
+        self.assertEqual(web_app._clase_estado_dashboard("failed"), "dashboard-status-failed")
+        self.assertEqual(web_app._clase_estado_dashboard("Implementada"), "dashboard-status-neutral")
+
+    def test_ficha_de_oferta_conserva_seleccion_enlace_y_intenciones(self):
+        class Elemento:
+            def __init__(self, value=""):
+                self.value = value
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def classes(self, *_args, **_kwargs):
+                return self
+
+            def props(self, *_args, **_kwargs):
+                return self
+
+            def clear(self):
+                return self
+
+            def set_text(self, *_args):
+                return self
+
+            def on_value_change(self, *_args):
+                return self
+
+            def on_click(self, *_args):
+                return self
+
+            def disable(self):
+                return self
+
+            def enable(self):
+                return self
+
+            def add_slot(self, *_args):
+                return self
+
+        class Tabla(Elemento):
+            def __init__(self, **kwargs):
+                super().__init__()
+                self.kwargs = kwargs
+                self.slots = []
+
+            def add_slot(self, nombre, contenido):
+                self.slots.append((nombre, contenido))
+                return self
+
+        oferta = {
+            "id": "portal:42", "title": "Técnico de soporte", "company": "Empresa ficticia",
+            "location": "Madrid", "modality": "Híbrido", "source": "portal",
+            "salary": "—", "experience": "No indicada", "score": 5,
+            "classification": "Relevante", "classification_key": "relevantes",
+            "personal_decision": "interesante", "personal_decision_label": "Interesante",
+            "application_status": "preparando", "application_status_label": "Preparando candidatura",
+            "application_status_intent": "set", "notes": "nota ficticia", "notes_intent": "preserve",
+            "requirements": "Windows y soporte a usuarios", "url": "https://jobs.example/42",
+            "safe_url": "https://jobs.example/42", "first_seen_at": "2026-11-24T10:00:00+00:00",
+            "last_seen_at": "2026-11-25T10:00:00+00:00", "offer": {"source_id": "42"},
+        }
+        tabla_creada = []
+        etiquetas = []
+        enlaces = []
+        selects = []
+
+        def crear_tabla(**kwargs):
+            tabla = Tabla(**kwargs)
+            tabla_creada.append(tabla)
+            return tabla
+
+        def crear_label(texto="", **_kwargs):
+            etiquetas.append(str(texto))
+            return Elemento()
+
+        def crear_link(*args, **kwargs):
+            enlaces.append((args, kwargs))
+            return Elemento()
+
+        def crear_select(*args, **kwargs):
+            selects.append((args, kwargs))
+            return Elemento(kwargs.get("value", ""))
+
+        with (
+            patch.object(web_app, "consultar_ofertas", return_value=[oferta["offer"]]),
+            patch.object(web_app, "cargar_configuracion", return_value={}),
+            patch.object(web_app, "leer_decisiones", return_value={"schema_version": 1, "decisions": {}}),
+            patch.object(web_app, "construir_filas_explorador", return_value=[oferta]),
+            patch.object(web_app.ui, "element", side_effect=lambda *_args, **_kwargs: Elemento()),
+            patch.object(web_app.ui, "row", side_effect=lambda *_args, **_kwargs: Elemento()),
+            patch.object(web_app.ui, "column", side_effect=lambda *_args, **_kwargs: Elemento()),
+            patch.object(web_app.ui, "input", side_effect=lambda *_args, **kwargs: Elemento(kwargs.get("value", ""))),
+            patch.object(web_app.ui, "select", side_effect=crear_select),
+            patch.object(web_app.ui, "textarea", side_effect=lambda *_args, **kwargs: Elemento(kwargs.get("value", ""))),
+            patch.object(web_app.ui, "button", side_effect=lambda *_args, **_kwargs: Elemento()),
+            patch.object(web_app.ui, "label", side_effect=crear_label),
+            patch.object(web_app.ui, "link", side_effect=crear_link),
+            patch.object(web_app.ui, "table", side_effect=crear_tabla),
+            patch.object(web_app.ui, "separator", side_effect=lambda *_args, **_kwargs: Elemento()),
+        ):
+            web_app._render_ofertas()
+            tabla_creada[0].kwargs["on_select"](
+                SimpleNamespace(selection=[{"id": oferta["id"]}])
+            )
+
+        self.assertEqual(tabla_creada[0].kwargs["selection"], "single")
+        self.assertEqual(
+            [columna["field"] for columna in tabla_creada[0].kwargs["columns"]],
+            [
+                "title", "company", "location", "modality", "source", "salary",
+                "experience", "score", "classification", "personal_decision_label", "safe_url",
+            ],
+        )
+        self.assertEqual(tabla_creada[0].kwargs["rows"][0]["safe_url"], oferta["safe_url"])
+        self.assertTrue(any(nombre == "body-cell-action" for nombre, _ in tabla_creada[0].slots))
+        self.assertTrue(any("Windows y soporte a usuarios" in etiqueta for etiqueta in etiquetas))
+        self.assertTrue(any("Primera detección" in etiqueta for etiqueta in etiquetas))
+        self.assertEqual(enlaces[-1][0][1], oferta["safe_url"])
+        self.assertTrue(enlaces[-1][1]["new_tab"])
+        intents = [kwargs for args, kwargs in selects if kwargs.get("label") == "Intención para Excel"]
+        self.assertEqual([control["value"] for control in intents], ["set", "preserve"])
+        self.assertTrue(all(set(control["options"]) == {"preserve", "set", "clear"} for control in intents))
+        self.assertIn("borrar la", " ".join(etiquetas))
+
+    def test_explorador_muestra_estado_vacio_sin_ofertas_almacenadas(self):
+        class Elemento:
+            def __init__(self, value=""):
+                self.value = value
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def classes(self, *_args, **_kwargs):
+                return self
+
+            def props(self, *_args, **_kwargs):
+                return self
+
+            def clear(self):
+                return self
+
+            def set_text(self, *_args):
+                return self
+
+            def on_value_change(self, *_args):
+                return self
+
+            def on_click(self, *_args):
+                return self
+
+        etiquetas = []
+
+        def crear_label(texto="", **_kwargs):
+            etiquetas.append(str(texto))
+            return Elemento()
+
+        with (
+            patch.object(web_app, "consultar_ofertas", return_value=[]),
+            patch.object(web_app, "leer_decisiones", return_value={"schema_version": 1, "decisions": {}}),
+            patch.object(web_app.ui, "element", side_effect=lambda *_args, **_kwargs: Elemento()),
+            patch.object(web_app.ui, "row", side_effect=lambda *_args, **_kwargs: Elemento()),
+            patch.object(web_app.ui, "column", side_effect=lambda *_args, **_kwargs: Elemento()),
+            patch.object(web_app.ui, "input", side_effect=lambda *_args, **_kwargs: Elemento()),
+            patch.object(web_app.ui, "select", side_effect=lambda *_args, **kwargs: Elemento(kwargs.get("value", ""))),
+            patch.object(web_app.ui, "button", side_effect=lambda *_args, **_kwargs: Elemento()),
+            patch.object(web_app.ui, "label", side_effect=crear_label),
+            patch.object(web_app.ui, "table") as crear_tabla,
+        ):
+            web_app._render_ofertas()
+
+        self.assertTrue(any("Todavía no hay ofertas almacenadas" in texto for texto in etiquetas))
+        crear_tabla.assert_not_called()
 
     def test_dashboard_vacio_no_inventa_estadisticas(self):
         with (
@@ -170,6 +613,225 @@ class WebDataTests(unittest.TestCase):
             with patch.object(web_app, "consultar_ejecuciones", side_effect=lambda: consultar_ejecuciones(ruta)):
                 modelo = web_app.construir_modelo_historial()
             self.assertEqual(modelo["executions"][0]["execution_id"], "persisted")
+
+    def test_historial_vacio_muestra_estado_claro(self):
+        with pagina_historial_falsa([]) as ui_falsa:
+            textos = [item.text for item in ui_falsa["labels"]]
+        self.assertIn("Todavía no hay ejecuciones registradas.", textos)
+        self.assertTrue(any("Cuando completes una búsqueda" in texto for texto in textos))
+
+    def test_historial_presenta_orden_estados_y_campos_opcionales(self):
+        ejecuciones = [
+            {"execution_id": "reciente", "started_at": "2026-11-25T12:30:00Z", "status": "partial",
+             "selected_sources": ["json", "infojobs"], "offers_obtained": 3, "duration_seconds": 2.5,
+             "source_results": [
+                 {"source_id": "json", "name": "JSON local", "status": "exito", "offer_count": 3,
+                  "duration_seconds": 1.0, "error": None},
+                 {"source_id": "infojobs", "name": "InfoJobs", "status": "error", "offer_count": 0,
+                  "duration_seconds": 1.5, "error": "Error controlado durante la ejecución de la fuente."},
+             ]},
+            {"execution_id": "antigua", "started_at": "2026-11-20T10:15:00+00:00", "status": "failed"},
+        ]
+        with pagina_historial_falsa(ejecuciones) as ui_falsa:
+            textos = [item.text for item in ui_falsa["labels"]]
+            self.assertEqual(len(ui_falsa["buttons"]), 2)
+            ui_falsa["buttons"][0].callback_click()
+            textos_detalle = [item.text for item in ui_falsa["labels"]]
+
+        self.assertLess(textos.index("25/11/2026 · 12:30 UTC"), textos.index("20/11/2026 · 10:15 UTC"))
+        self.assertIn("Parcial", textos)
+        self.assertIn("Fallida", textos)
+        self.assertTrue(any("Finalización: Fecha no disponible" in texto for texto in textos_detalle))
+        self.assertIn("No disponible", textos_detalle)
+        self.assertIn("JSON local", textos_detalle)
+        self.assertIn("InfoJobs", textos_detalle)
+        self.assertIn("Correcta", textos_detalle)
+        self.assertIn("Error", textos_detalle)
+        self.assertIn("Error controlado durante la ejecución de la fuente.", textos_detalle)
+        self.assertIn("Resumen de ejecución", textos_detalle)
+
+    def test_formato_fecha_historial_no_inventa_zona_horaria(self):
+        self.assertEqual(
+            web_app._formatear_fecha_historial("2026-11-25T12:30:00"),
+            "25/11/2026 · 12:30 (sin zona horaria)",
+        )
+        self.assertEqual(web_app._formatear_fecha_historial(None), "Fecha no disponible")
+
+
+class WebSourcesUITests(unittest.IsolatedAsyncioTestCase):
+    def test_fuentes_distingue_json_externos_y_refleja_seleccion_y_deseleccion(self):
+        with pagina_fuentes_falsa() as controles:
+            ids = web_app.REGISTRO_FUENTES.ids
+            checkbox_json = controles["checkboxes_por_id"]["json"]
+            checkbox_infojobs = controles["checkboxes_por_id"]["infojobs"]
+            self.assertEqual(len(controles["checkboxes"]), 6)
+            self.assertTrue(any("JSON LOCAL" == item.text for item in controles["labels"]))
+            self.assertEqual(
+                sum("ACTOR EXTERNO" == item.text for item in controles["labels"]), 5
+            )
+            clases_tarjetas = [
+                str(args) for elemento in controles["elementos"]
+                for args, _ in elemento.class_calls
+            ]
+            self.assertTrue(any("sources-card-local" in clases for clases in clases_tarjetas))
+            self.assertTrue(any("sources-card-external" in clases for clases in clases_tarjetas))
+
+            checkbox_json.value = True
+            checkbox_json.callback_cambio(None)
+            self.assertEqual(controles["estados_seleccion"][0].text, "Seleccionada")
+            self.assertIn("1 local", controles["resumen"].text)
+            checkbox_infojobs.value = True
+            checkbox_infojobs.callback_cambio(None)
+            self.assertIn("1 externas", controles["resumen"].text)
+            self.assertIn("1 local", controles["resumen"].text)
+            checkbox_json.value = False
+            checkbox_json.callback_cambio(None)
+            self.assertEqual(controles["estados_seleccion"][0].text, "No seleccionada")
+            self.assertEqual(controles["resumen"].text.split(" · ")[0], "1 seleccionadas")
+            self.assertEqual(ids[0], "json")
+
+    async def test_no_hay_fuentes_seleccionadas_muestra_aviso_y_no_inicia(self):
+        with pagina_fuentes_falsa() as controles:
+            await controles["botones_por_texto"]["Iniciar búsqueda"].callback_click()
+            self.assertIn("Selecciona al menos una fuente", controles["estado_general"].text)
+            self.assertTrue(
+                any(
+                    "sources-status-error" in str(kwargs.get("add", ""))
+                    for _, kwargs in controles["estado_general"].class_calls
+                )
+            )
+            controles["ejecutar"].assert_not_awaited()
+
+    async def test_confirmacion_enumera_seleccion_y_cancelar_no_llama_al_servicio(self):
+        with pagina_fuentes_falsa() as controles:
+            for fuente_id in ("json", "tecnoempleo"):
+                checkbox = controles["checkboxes_por_id"][fuente_id]
+                checkbox.value = True
+                checkbox.callback_cambio(None)
+            controles["botones_por_texto"]["Cancelar"].callback_click()
+            await controles["botones_por_texto"]["Iniciar búsqueda"].callback_click()
+
+            texto_labels = " ".join(label.text for label in controles["labels"])
+            self.assertIn("JSON local", texto_labels)
+            self.assertIn("Tecnoempleo mediante Apify", texto_labels)
+            self.assertIn("Límite configurado: hasta 4 resultados", texto_labels)
+            self.assertIn("Búsqueda cancelada", controles["estado_general"].text)
+            controles["ejecutar"].assert_not_awaited()
+
+    async def test_confirmar_pasa_solo_fuentes_seleccionadas_y_muestra_carga_y_exito(self):
+        resultado = SimpleNamespace(
+            estado="exito", nuevas_ofertas=[{"title": "ficticia"}],
+            ofertas_actualizadas=[], ruta_almacenamiento=None,
+            resultados_fuentes=[SimpleNamespace(
+                fuente_id="json", nombre="JSON local", estado="exito", cantidad=1,
+                duracion_segundos=0.2, error=None,
+            )],
+            error=None, error_historial=None,
+        )
+        with pagina_fuentes_falsa(respuesta_busqueda={"resultado": resultado}) as controles:
+            checkbox = controles["checkboxes_por_id"]["json"]
+            checkbox.value = True
+            checkbox.callback_cambio(None)
+
+            async def ejecutar_simulado(fuentes, **kwargs):
+                self.assertTrue(controles["botones_por_texto"]["Iniciar búsqueda"].disabled)
+                self.assertTrue(controles["spinners"][0].visible)
+                self.assertIn("Ejecutando fuentes", controles["estado_general"].text)
+                self.assertEqual(fuentes, ["json"])
+                self.assertFalse(kwargs["confirm_run"])
+                return {"resultado": resultado}
+
+            controles["ejecutar"].side_effect = ejecutar_simulado
+            await controles["botones_por_texto"]["Iniciar búsqueda"].callback_click()
+
+            self.assertIn("Búsqueda exito", controles["estado_general"].text)
+            self.assertTrue(
+                any(
+                    "sources-status-success" in str(kwargs.get("add", ""))
+                    for _, kwargs in controles["estado_general"].class_calls
+                )
+            )
+            self.assertFalse(controles["spinners"][0].visible)
+            self.assertFalse(controles["botones_por_texto"]["Iniciar búsqueda"].disabled)
+
+    async def test_fallo_de_inicio_muestra_estado_de_error_sin_motor_real(self):
+        with pagina_fuentes_falsa(respuesta_busqueda={"estado": "error", "mensaje": "Fallo simulado"}) as controles:
+            checkbox = controles["checkboxes_por_id"]["json"]
+            checkbox.value = True
+            checkbox.callback_cambio(None)
+            await controles["botones_por_texto"]["Iniciar búsqueda"].callback_click()
+
+            self.assertEqual(controles["estado_general"].text, "Fallo simulado")
+            self.assertTrue(
+                any(
+                    "sources-status-error" in str(kwargs.get("add", ""))
+                    for _, kwargs in controles["estado_general"].class_calls
+                )
+            )
+            controles["ejecutar"].assert_awaited_once()
+
+    async def test_resultado_parcial_se_presenta_con_estado_diferenciado(self):
+        resultado = SimpleNamespace(
+            estado="parcial", nuevas_ofertas=[], ofertas_actualizadas=[],
+            ruta_almacenamiento=None,
+            resultados_fuentes=[SimpleNamespace(
+                fuente_id="json", nombre="JSON local", estado="error", cantidad=0,
+                duracion_segundos=0.1, error="fallo simulado",
+            )],
+            error="Una fuente falló", error_historial=None,
+        )
+        with pagina_fuentes_falsa(respuesta_busqueda={"resultado": resultado}) as controles:
+            checkbox = controles["checkboxes_por_id"]["json"]
+            checkbox.value = True
+            checkbox.callback_cambio(None)
+            await controles["botones_por_texto"]["Iniciar búsqueda"].callback_click()
+
+            self.assertIn("Búsqueda parcial", controles["estado_general"].text)
+            self.assertTrue(
+                any(
+                    "sources-status-partial" in str(kwargs.get("add", ""))
+                    for _, kwargs in controles["estado_general"].class_calls
+                )
+            )
+            self.assertTrue(any(
+                "sources-result-error" in str(args) + str(kwargs)
+                for item in controles["labels"]
+                for args, kwargs in item.class_calls
+            ))
+
+    def test_configuracion_excel_preserva_rutas_y_no_las_repite_en_textos(self):
+        original = Path("C:/Temp/original-ficticio.xlsx")
+        trabajo = Path("C:/Temp/trabajo-ficticio.xlsx")
+        with pagina_fuentes_falsa(
+            rutas_excel={"original": original, "salida": trabajo}
+        ) as controles:
+            salida = controles["inputs_por_texto"]["Archivo de trabajo (salida)"]
+            fuente = controles["inputs_por_texto"]["Archivo original (solo lectura)"]
+            self.assertEqual(salida.value, str(trabajo))
+            self.assertEqual(fuente.value, str(original))
+            textos_publicos = " ".join(label.text for label in controles["labels"])
+            self.assertNotIn(str(original), textos_publicos)
+            self.assertNotIn(str(trabajo), textos_publicos)
+            self.assertTrue(
+                any("sources-excel-state-configured" in str(args) for item in controles["labels"] for args, _ in item.class_calls)
+            )
+
+            salida.value = "C:/Temp/nueva-salida.xlsx"
+            fuente.value = "C:/Temp/nueva-base.xlsx"
+            controles["guardar_excel"].return_value = {
+                "original": Path(fuente.value), "salida": Path(salida.value),
+            }
+            controles["botones_por_texto"]["Guardar configuración Excel"].callback_click()
+            controles["guardar_excel"].assert_called_once_with(
+                "C:/Temp/nueva-base.xlsx", "C:/Temp/nueva-salida.xlsx"
+            )
+            self.assertEqual(
+                next(
+                    label for label in controles["labels"]
+                    if any("sources-excel-state" in str(args) for args, _ in label.class_calls)
+                ).text,
+                "Configurado",
+            )
 
 
 class WebSearchTests(unittest.IsolatedAsyncioTestCase):

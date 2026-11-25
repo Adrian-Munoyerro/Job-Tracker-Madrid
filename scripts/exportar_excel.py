@@ -46,8 +46,15 @@ _ENCABEZADOS = (
     "Enlace oferta",
     "Run ID",
     "Actor",
-    "Estado personal",
+    "Estado de candidatura",
     "Notas personales",
+    "Decisión personal",
+    "Estado personal anterior (sin clasificar)",
+)
+_ENCABEZADOS_ACTUALES_ANTERIORES = _ENCABEZADOS[:-1]
+_ENCABEZADOS_ANTERIORES = tuple(
+    "Estado personal" if nombre == "Estado de candidatura" else nombre
+    for nombre in _ENCABEZADOS[:-2]
 )
 _COLUMNA_POR_CAMPO = {
     "ID fuente": "source_id",
@@ -75,9 +82,10 @@ _CLASIFICACIONES = {
 }
 _INDICES_ENCABEZADO = {nombre: indice + 1 for indice, nombre in enumerate(_ENCABEZADOS)}
 _ANCHO_COLUMNAS = (
-    18, 16, 28, 34, 24, 26, 18, 22, 25, 22, 55, 22, 24, 24, 26, 14, 55, 52, 28, 32, 24, 42
+    18, 16, 28, 34, 24, 26, 18, 22, 25, 22, 55, 22, 24, 24, 26, 14, 55, 52, 28, 32, 24, 42, 24, 38
 )
 _RAIZ_PROYECTO = Path(__file__).resolve().parent.parent
+_PRESERVAR_CELDA = object()
 
 
 def _validar_resultados(resultados: object) -> list[tuple[dict[str, Any], str, Any, list[str]]]:
@@ -165,7 +173,40 @@ def _fila_automatica(
         "Run ID": oferta.get("source_run_id"),
         "Actor": oferta.get("source_actor"),
     }
-    return {nombre: _valor_celda(valor) for nombre, valor in valores.items()}
+    datos_personales = oferta.get("_datos_personales")
+    if isinstance(datos_personales, dict):
+        estado = datos_personales.get("estado_candidatura") or ""
+        notas = datos_personales.get("notas") or ""
+        intencion_estado = datos_personales.get(
+            "estado_candidatura_intencion", "set" if estado else "preserve"
+        )
+        intencion_notas = datos_personales.get(
+            "notas_intencion", "set" if notas else "preserve"
+        )
+        if intencion_estado not in {"preserve", "set", "clear"}:
+            raise ExportacionExcelError("La intención del estado de candidatura no es válida.")
+        if intencion_notas not in {"preserve", "set", "clear"}:
+            raise ExportacionExcelError("La intención de las notas personales no es válida.")
+        valores["Estado de candidatura"] = (
+            estado if intencion_estado == "set"
+            else None if intencion_estado == "clear"
+            else _PRESERVAR_CELDA
+        )
+        valores["Notas personales"] = (
+            notas if intencion_notas == "set"
+            else None if intencion_notas == "clear"
+            else _PRESERVAR_CELDA
+        )
+        valores["Decisión personal"] = (
+            datos_personales.get("decision")
+            if datos_personales.get("decision_definida")
+            else _PRESERVAR_CELDA
+        )
+    valores["Estado personal anterior (sin clasificar)"] = _PRESERVAR_CELDA
+    return {
+        nombre: valor if valor is _PRESERVAR_CELDA else _valor_celda(valor)
+        for nombre, valor in valores.items()
+    }
 
 
 def _clave_origen(oferta: dict[str, Any]) -> bool:
@@ -244,19 +285,75 @@ def _obtener_hoja_ofertas(wb: Any) -> Any:
 
     hoja = wb[HOJA_OFERTAS]
     encabezados_actuales = tuple(hoja.cell(1, columna).value for columna in range(1, len(_ENCABEZADOS) + 1))
-    if encabezados_actuales != _ENCABEZADOS:
-        raise ExportacionExcelError("La hoja 'Ofertas detectadas' tiene encabezados incompatibles.")
+    encabezados_actuales_anteriores = tuple(
+        hoja.cell(1, columna).value for columna in range(1, len(_ENCABEZADOS_ACTUALES_ANTERIORES) + 1)
+    )
+    encabezados_anteriores = tuple(
+        hoja.cell(1, columna).value for columna in range(1, len(_ENCABEZADOS_ANTERIORES) + 1)
+    )
     tabla = hoja.tables.get(TABLA_OFERTAS)
     if tabla is None:
         raise ExportacionExcelError("La hoja existente no contiene la tabla de ofertas esperada.")
+
+    if encabezados_actuales_anteriores == _ENCABEZADOS_ACTUALES_ANTERIORES and encabezados_actuales[-1] is None:
+        _completar_columna_historica(hoja, tabla, copiar_estado_anterior=False)
+    elif encabezados_anteriores == _ENCABEZADOS_ANTERIORES:
+        _completar_columna_historica(hoja, tabla, copiar_estado_anterior=True)
+    elif encabezados_actuales != _ENCABEZADOS:
+        raise ExportacionExcelError("La hoja 'Ofertas detectadas' tiene encabezados incompatibles.")
     return hoja
 
 
-def _escribir_en_fila(hoja: Any, fila: int, valores: dict[str, Any], es_actualizacion: bool) -> None:
+def _completar_columna_historica(hoja: Any, tabla: Any, *, copiar_estado_anterior: bool) -> None:
+    """Añade metadatos nuevos y archiva sin interpretar la antigua columna personal."""
+    columna_archivo = len(_ENCABEZADOS)
+    if any(hoja.cell(fila, columna_archivo).value is not None for fila in range(1, hoja.max_row + 1)):
+        raise ExportacionExcelError("La columna reservada para conservar el estado anterior ya contiene datos.")
+    if copiar_estado_anterior:
+        for fila in range(1, hoja.max_row + 1):
+            origen = hoja.cell(fila, _INDICES_ENCABEZADO["Estado de candidatura"])
+            destino = hoja.cell(fila, columna_archivo)
+            destino.value = origen.value
+            destino._style = copy(origen._style)
+            destino.number_format = origen.number_format
+            if fila > 1:
+                origen.value = None
+        hoja.cell(1, _INDICES_ENCABEZADO["Estado de candidatura"], "Estado de candidatura")
+        decision_columna = _INDICES_ENCABEZADO["Decisión personal"]
+        hoja.cell(1, decision_columna, "Decisión personal")
+        hoja.cell(1, decision_columna)._style = copy(
+            hoja.cell(1, _INDICES_ENCABEZADO["Estado de candidatura"])._style
+        )
+        hoja.column_dimensions[hoja.cell(1, decision_columna).column_letter].width = _ANCHO_COLUMNAS[
+            decision_columna - 1
+        ]
+    hoja.cell(1, columna_archivo, _ENCABEZADOS[-1])
+    hoja.cell(1, columna_archivo)._style = copy(
+        hoja.cell(1, _INDICES_ENCABEZADO["Estado de candidatura"])._style
+    )
+    hoja.column_dimensions[hoja.cell(1, columna_archivo).column_letter].width = _ANCHO_COLUMNAS[-1]
+    from openpyxl.worksheet.table import TableColumn
+    tabla.tableColumns = [
+        TableColumn(id=indice, name=nombre)
+        for indice, nombre in enumerate(_ENCABEZADOS, start=1)
+    ]
+    ultima_columna = hoja.cell(1, columna_archivo).column_letter
+    tabla.ref = f"A1:{ultima_columna}{max(1, _ultima_fila_con_datos(hoja))}"
+    tabla.autoFilter = AutoFilter(ref=tabla.ref)
+
+
+def _escribir_en_fila(hoja: Any, fila: int, valores: dict[str, Any], es_actualizacion: bool) -> int:
+    campos_personales_preservados = 0
     for encabezado, valor in valores.items():
         columna = _INDICES_ENCABEZADO[encabezado]
         celda = hoja.cell(fila, columna)
-        if es_actualizacion and encabezado in {"Estado personal", "Notas personales"}:
+        if valor is _PRESERVAR_CELDA:
+            if (
+                es_actualizacion
+                and encabezado in {"Estado de candidatura", "Notas personales", "Decisión personal"}
+                and celda.value not in (None, "")
+            ):
+                campos_personales_preservados += 1
             continue
         if es_actualizacion and encabezado == "Fecha primera detección" and celda.value is not None:
             continue
@@ -271,12 +368,14 @@ def _escribir_en_fila(hoja: Any, fila: int, valores: dict[str, Any], es_actualiz
         if encabezado == "Enlace oferta" and isinstance(valor, str) and valor:
             celda.hyperlink = valor
             celda.style = "Hyperlink"
+    return campos_personales_preservados
 
 
 def _tabla_hoja(hoja: Any) -> Table:
     tabla = hoja.tables.get(TABLA_OFERTAS)
     if tabla is None:
-        tabla = Table(displayName=TABLA_OFERTAS, ref=f"A1:V{max(1, _ultima_fila_con_datos(hoja))}")
+        ultima_columna = hoja.cell(1, len(_ENCABEZADOS)).column_letter
+        tabla = Table(displayName=TABLA_OFERTAS, ref=f"A1:{ultima_columna}{max(1, _ultima_fila_con_datos(hoja))}")
         tabla.tableStyleInfo = TableStyleInfo(
             name="TableStyleMedium2",
             showFirstColumn=False,
@@ -286,7 +385,8 @@ def _tabla_hoja(hoja: Any) -> Table:
         )
         hoja.add_table(tabla)
     ultima_fila = max(_ultima_fila_con_datos(hoja), int(re.search(r"\d+$", tabla.ref.split(":")[-1]).group()))
-    tabla.ref = f"A1:V{ultima_fila}"
+    ultima_columna = hoja.cell(1, len(_ENCABEZADOS)).column_letter
+    tabla.ref = f"A1:{ultima_columna}{ultima_fila}"
     tabla.autoFilter = AutoFilter(ref=tabla.ref)
     return tabla
 
@@ -427,6 +527,7 @@ def exportar_ofertas_excel(
 
         nuevas = 0
         actualizadas = 0
+        campos_personales_preservados = 0
         for oferta, etiqueta, puntuacion, motivos in ofertas:
             valores = _fila_automatica(oferta, etiqueta, puntuacion, motivos)
             oferta_clave = {
@@ -448,11 +549,13 @@ def exportar_ofertas_excel(
                 fila_existente = _ultima_fila_con_datos(hoja) + 1
                 nuevas += 1
                 _escribir_en_fila(hoja, fila_existente, valores, es_actualizacion=False)
-                hoja.cell(fila_existente, _INDICES_ENCABEZADO["Estado personal"]).value = None
+                hoja.cell(fila_existente, _INDICES_ENCABEZADO["Estado de candidatura"]).value = None
                 hoja.cell(fila_existente, _INDICES_ENCABEZADO["Notas personales"]).value = None
             else:
                 actualizadas += 1
-                _escribir_en_fila(hoja, fila_existente, valores, es_actualizacion=True)
+                campos_personales_preservados += _escribir_en_fila(
+                    hoja, fila_existente, valores, es_actualizacion=True
+                )
 
         tabla = _tabla_hoja(hoja)
         # Comprobar que la tabla declara exactamente las columnas previstas.
@@ -494,6 +597,7 @@ def exportar_ofertas_excel(
             "nuevas": nuevas,
             "actualizadas": actualizadas,
             "total_exportadas": max(0, _ultima_fila_con_datos(hoja) - 1),
+            "campos_personales_preservados": campos_personales_preservados,
             "backup": backup,
         }
     except ExportacionExcelError:

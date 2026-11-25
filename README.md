@@ -224,8 +224,25 @@ cuerpos HTTP y entradas de búsqueda; el historial persistente conserva su error
 
 InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs mediante Apify pueden generar costes. Al seleccionar cualquiera, la interfaz
 requiere confirmación explícita en un diálogo que informa del uso externo y de los posibles cargos.
-Cancelar no llama a ninguna fuente. JSON local no requiere esa confirmación. La interfaz no modifica Excel salvo que
-se conecten expresamente las rutas Excel al servicio; esta página no ofrece esa opción.
+Cancelar no llama a ninguna fuente. JSON local no requiere esa confirmación.
+
+En **Fuentes** se configuran las rutas del libro original (solo lectura) y de la copia de trabajo
+Excel. Al guardar una decisión, estado de candidatura o nota en la ficha de una oferta, la
+aplicación escribe primero `data/decisiones_personales.json` y luego sincroniza el almacenamiento
+persistente completo hacia la copia mediante el exportador existente. También se sincroniza después
+de cada búsqueda que termina con persistencia correcta, si las rutas están configuradas. Si Excel no está configurado
+o falla (por ejemplo, porque la copia está abierta), los cambios JSON se conservan, se marca la
+sincronización como pendiente y se puede reintentar desde la ficha. Los mensajes no incluyen rutas
+ni errores internos; una salida existente recibe backup antes del reemplazo.
+
+Las rutas se guardan en `config/excel.json`, excluido de Git. La plantilla publicable
+`config/excel.example.json` no contiene rutas personales. Las rutas relativas se resuelven desde la
+raíz del proyecto; deja ambas vacías para desactivar la sincronización. El original y la salida
+deben ser rutas distintas y el original nunca se modifica. Para estado de candidatura y notas, la
+ficha permite elegir explícitamente `preserve`, `set` o `clear`: un campo vacío por sí solo conserva
+Excel y solo `clear` borra la celda. En registros antiguos sin intención guardada, el valor vacío se
+interpreta como `preserve` y el no vacío como `set`. La UI indica cuántos campos se conservaron.
+Las sincronizaciones repetidas actualizan la fila por la identidad existente.
 
 El modo normal no usa estadísticas ficticias. Si el almacenamiento aún no tiene ofertas, se muestra
 un estado vacío. La vista de muestra solo aparece al elegir **Vista demo** (`/demo`) desde el
@@ -253,10 +270,16 @@ filtros por fuente, clasificación, modalidad y decisión personal, y ordenar po
 detección o empresa. Al seleccionar una fila se abre su ficha, con requisitos y enlace original
 validado para abrir en otra pestaña.
 
-Las decisiones (Sin revisar, Interesante, En seguimiento y Descartada) y las notas se guardan aparte
-en `data/decisiones_personales.json`, no dentro del historial de detecciones. La identidad usa
+Las decisiones (Sin revisar, Interesante, En seguimiento y Descartada), el estado de candidatura y
+las notas se guardan aparte en `data/decisiones_personales.json`, no dentro del historial de
+detecciones. Una candidatura solo pasa a enviada cuando el usuario selecciona expresamente ese
+estado. La identidad usa
 `source` + `source_id`, con URL HTTP(S) normalizada como alternativa. El guardado es atómico; las
 actualizaciones de ofertas no reemplazan el archivo de decisiones ni modifican sus anotaciones.
+La sincronización Excel es unidireccional (JSON hacia la copia): Excel sirve como libro de consulta
+y seguimiento, no como segundo origen de escritura. Al migrar la antigua columna `Estado personal`,
+sus valores se conservan en `Estado personal anterior (sin clasificar)`; el programa no los interpreta
+automáticamente como estados de candidatura. Las notas históricas también se mantienen.
 
 ## Privacidad y seguridad
 
@@ -299,4 +322,4 @@ Spain Jobs Scraper se selecciona con el ID `spain_jobs` y usa exclusivamente el 
 
 NiceGUI lo muestra automáticamente en **Fuentes**; al seleccionarlo, su confirmación genérica de servicio externo debe aceptarse antes de iniciar. La configuración de búsqueda está en `config/spain_jobs.example.json`; `config/spain_jobs.json` es el override local ignorado por Git. El término inicial (`soporte N1`) es un único texto editable; el Actor no documenta una búsqueda OR o varias consultas equivalentes. No se generan cuatro ejecuciones por portal. El límite efectivo procede de `max_results_per_source` en el perfil común: actualmente es 1, por lo que el Actor recibe `maxItems=1` y el ejecutor usa `max_items=1`. Aunque `config/spain_jobs.json` conserva `maxItems=10`, ese valor local no determina el límite efectivo. La deduplicación interna del Actor no sustituye la persistencia y deduplicación del proyecto; se conserva el dominio de origen de cada anuncio.
 
-El Actor es comunitario y aún muestra poco uso, así que su comportamiento no se considera validado en producción. Su ID interno y Store ID están documentados en la tabla anterior. La actualización de identificadores no cambia permisos ni implica que el token ya esté autorizado. No se ejecutó durante el desarrollo.
+Durante el desarrollo se realizó una ejecución real satisfactoria de Spain Jobs. Esa validación histórica no garantiza que el servicio esté disponible actualmente ni valida el resto de las fuentes; la primera ejecución controlada del conjunto actual de fuentes sigue pendiente. Su ID interno y Store ID están documentados en la tabla anterior. La actualización de identificadores no cambia permisos ni implica que el token ya esté autorizado.
