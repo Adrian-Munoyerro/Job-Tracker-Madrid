@@ -8,7 +8,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.persistir_ofertas import PersistenciaError, persistir_ofertas
+from scripts.persistir_ofertas import (
+    PersistenciaError,
+    _fechas_extremas,
+    persistir_ofertas,
+)
 
 
 def crear_oferta(**cambios: object) -> dict[str, object]:
@@ -117,6 +121,360 @@ class PersistirOfertasTests(unittest.TestCase):
         self.assertEqual(len(registro["detecciones"]), 1)
         self.assertEqual(registro["detecciones"][0]["detected_at"], "2026-11-17T11:00:00+00:00")
 
+    def test_actualiza_campos_disponibles_sin_perder_first_seen(self) -> None:
+        self.persistir([crear_oferta(description="Descripción inicial", salary="30k")])
+        actualizada = crear_oferta(description="Descripción revisada", salary=None)
+
+        with patch("scripts.persistir_ofertas._ahora_utc", return_value="2026-11-18T10:00:00+00:00"):
+            resultado = self.persistir([actualizada])
+
+        registro = self.leer_almacenamiento()["offers"][0]
+        self.assertEqual(resultado["actualizadas"], 1)
+        self.assertEqual(registro["offer"]["description"], "Descripción revisada")
+        self.assertEqual(registro["offer"]["salary"], "30k")
+        self.assertNotIn("first_seen_at", registro["offer"])
+        self.assertEqual(registro["first_seen_at"], resultado["ofertas_actualizadas_con_metadatos"][0]["first_seen_at"])
+        self.assertEqual(registro["last_seen_at"], "2026-11-18T10:00:00+00:00")
+
+    def test_campos_vacios_de_actualizacion_no_borran_informacion(self) -> None:
+        self.persistir([crear_oferta(description="Texto conservado", modality="Híbrido")])
+        incompleta = crear_oferta(description="   ", modality="", salary=None)
+        incompleta.pop("location")
+
+        self.persistir([incompleta])
+
+        almacenada = self.leer_almacenamiento()["offers"][0]["offer"]
+        self.assertEqual(almacenada["description"], "Texto conservado")
+        self.assertEqual(almacenada["modality"], "Híbrido")
+        self.assertEqual(almacenada["location"], "Madrid")
+
+    def test_fusion_recursiva_conserva_subcampos_y_reemplaza_listas_completas(self) -> None:
+        anterior = crear_oferta(
+            salary={"amount": 30000, "currency": "EUR", "period": "year"},
+            technologies=["Windows", "Microsoft 365"],
+        )
+        copia_anterior = json.loads(json.dumps(anterior))
+        self.persistir([anterior])
+        nueva = crear_oferta(
+            salary={"amount": 35000, "currency": "", "metadata": {"level": "junior"}},
+            technologies=["Linux"],
+        )
+        copia_nueva = json.loads(json.dumps(nueva))
+
+        self.persistir([nueva])
+
+        almacenada = self.leer_almacenamiento()["offers"][0]["offer"]
+        self.assertEqual(almacenada["salary"], {
+            "amount": 35000, "currency": "EUR", "period": "year",
+            "metadata": {"level": "junior"},
+        })
+        # Las listas son indivisibles: se reemplazan completas, nunca por índice.
+        self.assertEqual(almacenada["technologies"], ["Linux"])
+        self.assertEqual(anterior, copia_anterior)
+        self.assertEqual(nueva, copia_nueva)
+
+    def test_lista_vacia_no_borra_lista_persistida(self) -> None:
+        self.persistir([crear_oferta(technologies=["Windows", "M365"])])
+
+        self.persistir([crear_oferta(technologies=[])])
+
+        self.assertEqual(
+            self.leer_almacenamiento()["offers"][0]["offer"]["technologies"],
+            ["Windows", "M365"],
+        )
+
+    def test_lote_de_duplicados_nuevos_tiene_canonica_independiente_del_orden(self) -> None:
+        primera = crear_oferta(
+            company="Empresa Alfa", source="fuente-z", source_id="z-1",
+            url="https://portal.example/jobs/9", title="Puesto A",
+        )
+        segunda = crear_oferta(
+            company="Empresa Beta", source="fuente-a", source_id="a-1",
+            url="https://PORTAL.example/jobs/9/", title="Puesto B", salary="30k",
+        )
+        resultados = []
+        for orden in ([primera, segunda], [segunda, primera]):
+            with tempfile.TemporaryDirectory() as temporal:
+                raiz = Path(temporal) / "project"
+                raiz.mkdir()
+                ruta = raiz / "data" / "offers.json"
+                with patch("scripts.persistir_ofertas._RAIZ_PROYECTO", raiz):
+                    with patch(
+                        "scripts.persistir_ofertas._ahora_utc",
+                        return_value="2026-11-20T10:00:00+00:00",
+                    ):
+                        persistir_ofertas(orden, ruta)
+                resultados.append(json.loads(ruta.read_text(encoding="utf-8"))["offers"])
+
+        self.assertEqual(resultados[0], resultados[1])
+        self.assertEqual(resultados[0][0]["offer"]["company"], "Empresa Alfa")
+        self.assertEqual(resultados[0][0]["offer"]["salary"], "30k")
+        self.assertEqual(len(resultados[0][0]["detecciones"]), 2)
+
+    def test_canonica_ignora_metadatos_volatiles_y_conserva_procedencias(self) -> None:
+        base_a = crear_oferta(
+            source="portal-a", source_id="a-1", url="https://portal.example/jobs/9",
+            company="Empresa Demo", title="Helpdesk", location="Madrid",
+        )
+        base_b = crear_oferta(
+            source="portal-b", source_id="b-1", url="https://PORTAL.example/jobs/9/",
+            company="Empresa Demo", title="Helpdesk", location="Madrid",
+        )
+        ejecuciones = (
+            ("run-a-1", "2026-11-20T09:00:00Z", "run-b-1", "2026-11-20T09:01:00Z"),
+            ("run-a-1", "2026-11-20T09:00:00Z", "run-b-1", "2026-11-20T09:01:00Z"),
+            ("run-a-2", "2026-11-21T12:00:00Z", "run-b-2", "2026-11-21T12:01:00Z"),
+            ("run-a-2", "2026-11-21T12:00:00Z", "run-b-2", "2026-11-21T12:01:00Z"),
+        )
+        ordenes = (False, True, False, True)
+        resultados = []
+
+        for datos_ejecucion, invertir in zip(ejecuciones, ordenes, strict=True):
+            run_a, captured_a, run_b, captured_b = datos_ejecucion
+            oferta_a = {
+                **base_a, "source_run_id": run_a, "captured_at": captured_a,
+            }
+            oferta_b = {
+                **base_b, "source_run_id": run_b, "captured_at": captured_b,
+            }
+            lote = [oferta_b, oferta_a] if invertir else [oferta_a, oferta_b]
+            with tempfile.TemporaryDirectory() as temporal:
+                raiz = Path(temporal) / "project"
+                raiz.mkdir()
+                ruta = raiz / "data" / "offers.json"
+                with patch("scripts.persistir_ofertas._RAIZ_PROYECTO", raiz):
+                    with patch(
+                        "scripts.persistir_ofertas._ahora_utc",
+                        return_value="2026-11-22T10:00:00+00:00",
+                    ):
+                        persistir_ofertas(lote, ruta)
+                resultados.append(json.loads(ruta.read_text(encoding="utf-8"))["offers"][0])
+
+        canonicas_estables = [
+            {
+                campo: valor
+                for campo, valor in resultado["offer"].items()
+                if campo not in {"captured_at", "source_run_id"}
+            }
+            for resultado in resultados
+        ]
+        self.assertTrue(all(canonica == canonicas_estables[0] for canonica in canonicas_estables))
+        self.assertEqual(canonicas_estables[0]["source"], "portal-a")
+        self.assertEqual(resultados[0]["offer"]["source_run_id"], "run-a-1")
+        self.assertEqual(resultados[2]["offer"]["source_run_id"], "run-a-2")
+
+        for resultado, metadatos in zip(resultados, ejecuciones, strict=True):
+            run_a, captured_a, run_b, captured_b = metadatos
+            secundaria = next(
+                deteccion for deteccion in resultado["detecciones"]
+                if deteccion["source"] == "portal-b"
+            )
+            self.assertEqual(resultado["offer"]["captured_at"], captured_a)
+            self.assertEqual(secundaria["source_run_id"], run_b)
+            self.assertEqual(secundaria["captured_at"], captured_b)
+            self.assertEqual(secundaria["offer"]["source_run_id"], run_b)
+            self.assertEqual(secundaria["offer"]["captured_at"], captured_b)
+
+    def test_indices_de_posibles_duplicados_siguen_el_orden_original_de_entrada(self) -> None:
+        primera = crear_oferta(
+            company="Empresa Demo", url="https://portal-a.example/jobs/1",
+            source="portal-a", source_id="1",
+        )
+        segunda = crear_oferta(
+            company=" EMPRESA   DEMO ", url="https://portal-b.example/jobs/2",
+            source="portal-b", source_id="2",
+        )
+
+        resultado = self.persistir([primera, segunda])
+
+        grupo = resultado["posibles_duplicados"][0]
+        self.assertEqual(grupo["indices_originales"], [0, 1])
+        self.assertEqual(grupo["ofertas"], [primera, segunda])
+
+    def test_deteccion_sin_source_id_se_reutiliza_por_url_normalizada(self) -> None:
+        momentos = (
+            "2026-11-20T10:00:00+00:00",
+            "2026-11-20T11:00:00+00:00",
+            "2026-11-20T12:00:00+00:00",
+        )
+        ofertas = [
+            crear_oferta(source_id=None, url=f"https://portal.example/jobs/1?utm_source={indice}")
+            for indice in range(3)
+        ]
+
+        with patch("scripts.persistir_ofertas._ahora_utc", side_effect=momentos):
+            for observacion in ofertas:
+                self.persistir([observacion])
+
+        registro = self.leer_almacenamiento()["offers"][0]
+        self.assertEqual(len(registro["detecciones"]), 1)
+        self.assertIsNone(registro["detecciones"][0]["source_id"])
+        self.assertEqual(registro["detecciones"][0]["detected_at"], momentos[-1])
+
+    def test_fallback_url_no_fusiona_detecciones_de_fuentes_distintas(self) -> None:
+        primaria = crear_oferta(source="portal-a", source_id=None)
+        secundaria = crear_oferta(source="portal-b", source_id=None, url=primaria["url"])
+
+        resultado = self.persistir([primaria, secundaria])
+
+        self.assertEqual(resultado["total_almacenado"], 1)
+        detecciones = self.leer_almacenamiento()["offers"][0]["detecciones"]
+        self.assertEqual(len(detecciones), 2)
+        self.assertEqual({d["source"] for d in detecciones}, {"portal-a", "portal-b"})
+
+    def test_fechas_extremas_compara_instantes_con_zona_en_utc(self) -> None:
+        temprano = "2026-11-20T10:00:00+02:00"
+        tarde = "2026-11-20T09:30:00Z"
+
+        self.assertEqual(_fechas_extremas(temprano, tarde), (temprano, tarde))
+
+    def test_fechas_ingenuas_o_invalidas_se_preservan_sin_asignar_zona(self) -> None:
+        ingenua = "2026-11-20T10:00:00"
+        aware = "2026-11-20T09:00:00+00:00"
+        invalida = "fecha-desconocida"
+
+        self.assertEqual(_fechas_extremas(ingenua, aware), (aware, ingenua))
+        self.assertEqual(_fechas_extremas(invalida, aware), (aware, invalida))
+
+    def test_compactacion_repetida_es_idempotente(self) -> None:
+        primera = crear_oferta(source="portal-a", source_id="101")
+        secundaria = crear_oferta(
+            source="portal-b", source_id="202", url=primera["url"],
+            salary="40k", source_run_id="run-b", source_actor="actor-b",
+        )
+        historico = {
+            "schema_version": 1,
+            "updated_at": "2026-11-20T10:00:00+00:00",
+            "offers": [
+                {"offer": primera, "first_seen_at": "2026-11-01T00:00:00+00:00", "last_seen_at": "2026-11-05T00:00:00+00:00", "detecciones": [
+                    {"source": "portal-a", "source_id": "101", "url": primera["url"], "detected_at": "2026-11-05T00:00:00+00:00"}
+                ]},
+                {"offer": secundaria, "first_seen_at": "2026-11-02T00:00:00+00:00", "last_seen_at": "2026-11-07T00:00:00+00:00", "detecciones": [
+                    {"source": "portal-b", "source_id": "202", "url": secundaria["url"], "detected_at": "2026-11-07T00:00:00+00:00", "source_actor": "actor-b", "source_run_id": "run-b"}
+                ]},
+            ],
+        }
+        self.ruta.parent.mkdir(parents=True)
+        self.ruta.write_text(json.dumps(historico), encoding="utf-8")
+
+        self.persistir([])
+        compactado_una_vez = self.leer_almacenamiento()["offers"]
+        self.persistir([])
+        compactado_dos_veces = self.leer_almacenamiento()["offers"]
+
+        self.assertEqual(compactado_una_vez, compactado_dos_veces)
+        self.assertEqual(len(compactado_dos_veces), 1)
+        self.assertEqual(len(compactado_dos_veces[0]["detecciones"]), 2)
+        secondary_detection = next(
+            item for item in compactado_dos_veces[0]["detecciones"]
+            if item["source"] == "portal-b"
+        )
+        self.assertEqual(secondary_detection["offer"]["salary"], "40k")
+        self.assertEqual(secondary_detection["source_run_id"], "run-b")
+        self.assertEqual(compactado_dos_veces[0]["first_seen_at"], "2026-11-01T00:00:00+00:00")
+        self.assertEqual(compactado_dos_veces[0]["last_seen_at"], "2026-11-07T00:00:00+00:00")
+
+    def test_duplicado_entre_fuentes_conserva_oferta_y_procedencia_secundarias(self) -> None:
+        primaria = crear_oferta(source_actor="actor-a", source_run_id="run-a", captured_at="2026-11-17T10:00:00Z")
+        secundaria = crear_oferta(
+            source="portal-b", source_id="202", source_actor="actor-b",
+            source_run_id="run-b", captured_at="2026-11-17T11:00:00Z",
+            url=primaria["url"], salary="35k", contract_type="Indefinido",
+        )
+
+        resultado = self.persistir([primaria, secundaria])
+
+        registro = self.leer_almacenamiento()["offers"][0]
+        self.assertEqual(resultado["total_almacenado"], 1)
+        self.assertEqual(registro["offer"]["salary"], "35k")
+        self.assertEqual(registro["offer"]["contract_type"], "Indefinido")
+        procedencia_esperada = {
+            "portal-a": ("actor-a", "run-a", "2026-11-17T10:00:00Z"),
+            "portal-b": ("actor-b", "run-b", "2026-11-17T11:00:00Z"),
+        }
+        ofertas_por_fuente = {"portal-a": primaria, "portal-b": secundaria}
+        self.assertEqual(
+            {deteccion["source"] for deteccion in registro["detecciones"]},
+            set(procedencia_esperada),
+        )
+        for deteccion in registro["detecciones"]:
+            actor, run, captura = procedencia_esperada[deteccion["source"]]
+            self.assertEqual(deteccion["source_actor"], actor)
+            self.assertEqual(deteccion["source_run_id"], run)
+            self.assertEqual(deteccion["captured_at"], captura)
+            if deteccion["source"] != registro["offer"]["source"]:
+                self.assertEqual(deteccion["offer"], ofertas_por_fuente[deteccion["source"]])
+
+    def test_copia_secundaria_actualizada_fusiona_diccionarios_anidados(self) -> None:
+        primaria = crear_oferta(company="Empresa Alfa")
+        secundaria = crear_oferta(
+            company="Empresa Beta", source="portal-b", source_id="202", url=primaria["url"],
+            salary={"amount": 30000, "currency": "EUR"},
+        )
+        self.persistir([primaria, secundaria])
+        secundaria_actualizada = {
+            **secundaria,
+            "salary": {"amount": 35000},
+        }
+
+        self.persistir([secundaria_actualizada])
+
+        registro = self.leer_almacenamiento()["offers"][0]
+        deteccion_b = next(d for d in registro["detecciones"] if d["source"] == "portal-b")
+        self.assertEqual(deteccion_b["offer"]["salary"], {
+            "amount": 35000, "currency": "EUR",
+        })
+
+    def test_compacta_historico_duplicado_fusionando_detecciones_y_fechas(self) -> None:
+        primera = crear_oferta(source="portal-a", source_id="101", url="https://portal.example/jobs/1")
+        secundaria = crear_oferta(
+            source="portal-b", source_id="202", url="https://PORTAL.example/jobs/1/",
+            salary="40k", source_actor="actor-b", source_run_id="run-b",
+        )
+        contenido = {
+            "schema_version": 1,
+            "updated_at": "2026-11-19T10:00:00+00:00",
+            "offers": [
+                {"offer": primera, "first_seen_at": "2026-11-10T00:00:00+00:00", "last_seen_at": "2026-11-12T00:00:00+00:00", "detecciones": [
+                    {"source": "portal-a", "source_id": "101", "url": primera["url"], "detected_at": "2026-11-12T00:00:00+00:00"}
+                ]},
+                {"offer": secundaria, "first_seen_at": "2026-11-08T00:00:00+00:00", "last_seen_at": "2026-11-19T00:00:00+00:00", "detecciones": [
+                    {"source": "portal-b", "source_id": "202", "url": secundaria["url"], "detected_at": "2026-11-19T00:00:00+00:00", "source_actor": "actor-b", "source_run_id": "run-b"}
+                ]},
+            ],
+        }
+        self.ruta.parent.mkdir(parents=True)
+        self.ruta.write_text(json.dumps(contenido), encoding="utf-8")
+
+        resultado = self.persistir([])
+
+        registro = self.leer_almacenamiento()["offers"][0]
+        self.assertEqual(resultado["total_almacenado"], 1)
+        self.assertEqual(registro["first_seen_at"], "2026-11-08T00:00:00+00:00")
+        self.assertEqual(registro["last_seen_at"], "2026-11-19T00:00:00+00:00")
+        self.assertEqual({d["source"] for d in registro["detecciones"]}, {"portal-a", "portal-b"})
+        deteccion_b = next(d for d in registro["detecciones"] if d["source"] == "portal-b")
+        self.assertEqual(deteccion_b["offer"]["salary"], "40k")
+        self.assertEqual(deteccion_b["source_actor"], "actor-b")
+
+    def test_ids_textuales_distinguen_mayusculas(self) -> None:
+        self.persistir([crear_oferta(source_id="ABC", url="https://a.example/1")])
+
+        resultado = self.persistir([crear_oferta(source_id="abc", url="https://b.example/2")])
+
+        self.assertEqual(resultado["nuevas"], 1)
+        self.assertEqual(resultado["actualizadas"], 0)
+        self.assertEqual(resultado["total_almacenado"], 2)
+
+    def test_id_numerico_y_texto_numerico_se_consideran_equivalentes(self) -> None:
+        self.persistir([crear_oferta(source_id=101)])
+
+        resultado = self.persistir([crear_oferta(source_id="101")])
+
+        self.assertEqual(resultado["nuevas"], 0)
+        self.assertEqual(resultado["actualizadas"], 1)
+        self.assertEqual(resultado["total_almacenado"], 1)
+
     def test_agrega_oferta_nueva_y_actualiza_la_existente(self) -> None:
         self.persistir([crear_oferta()])
         nueva = crear_oferta(
@@ -166,6 +524,7 @@ class PersistirOfertasTests(unittest.TestCase):
 
         registro = self.leer_almacenamiento()["offers"][0]
         self.assertEqual(len(registro["detecciones"]), 1)
+        self.assertEqual(registro["offer"]["source"], "portal-a")
         self.assertEqual(registro["detecciones"][0]["url"], otra_observacion["url"])
 
     def test_posibles_duplicados_se_conservan_sin_fusionar(self) -> None:

@@ -23,6 +23,7 @@ from scripts.fuentes.apify import (
     INDEED_ACTOR_STORE_ID,
     SPAIN_JOBS_ACTOR_ID,
     SPAIN_JOBS_ACTOR_STORE_ID,
+    SPAIN_JOBS_MAX_TOTAL_CHARGE_USD,
     ApifyConfigurationError,
     ApifyConnectionError,
     ApifyRunError,
@@ -564,15 +565,38 @@ class EjecutarActorSpainJobsTests(unittest.TestCase):
             resultado = ejecutar_actor_spain_jobs(entrada, max_items=10)
         cliente.actor.assert_called_once_with(SPAIN_JOBS_ACTOR_ID)
         self.assertEqual(SPAIN_JOBS_ACTOR_ID, "pkRL2Qjbb12CMnyBX")
+        self.assertEqual(SPAIN_JOBS_MAX_TOTAL_CHARGE_USD, Decimal("0.03"))
         cliente.actor.return_value.call.assert_called_once_with(
             run_input=entrada,
             max_items=10,
+            max_total_charge_usd=Decimal("0.03"),
             run_timeout=timedelta(minutes=4),
             wait_duration=timedelta(minutes=5),
         )
         cliente.dataset.assert_called_once_with("spain-dataset")
         cliente.dataset.return_value.iterate_items.assert_called_once_with(limit=10)
         self.assertEqual(resultado["records"], registros)
+
+    def test_tope_economico_no_altera_limite_de_un_resultado(self) -> None:
+        cliente = Mock()
+        cliente.actor.return_value.call.return_value = {
+            "id": "spain-run-one", "status": "SUCCEEDED", "default_dataset_id": "spain-dataset-one"
+        }
+        cliente.dataset.return_value.iterate_items.return_value = iter([{"sourceId": "demo-1"}])
+        entrada = {"keywords": "soporte N1", "sources": ["infoempleo"], "maxItems": 1}
+
+        with patch.object(apify, "crear_cliente_apify", return_value=cliente):
+            ejecutar_actor_spain_jobs(entrada, max_items=1)
+
+        cliente.actor.assert_called_once_with(SPAIN_JOBS_ACTOR_ID)
+        cliente.actor.return_value.call.assert_called_once_with(
+            run_input=entrada,
+            max_items=1,
+            max_total_charge_usd=Decimal("0.03"),
+            run_timeout=timedelta(minutes=4),
+            wait_duration=timedelta(minutes=5),
+        )
+        cliente.dataset.return_value.iterate_items.assert_called_once_with(limit=1)
 
     def test_limite_incorrecto_no_crea_cliente(self) -> None:
         with patch.object(apify, "crear_cliente_apify") as crear:

@@ -1,6 +1,6 @@
 # Estado del proyecto — Job-Tracker-Madrid
 
-Actualizado el 24 de noviembre de 2026. Este documento refleja el código y las comprobaciones locales; no acredita disponibilidad externa ni el estado actual de la cuenta Apify.
+Actualizado el 25 de noviembre de 2026. Este documento refleja el código y las comprobaciones locales; no acredita disponibilidad externa ni el estado actual de la cuenta Apify.
 
 ## Objetivo y entorno
 
@@ -121,13 +121,13 @@ Ejecutar desde PowerShell:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Última suite completa conocida: 370 pruebas aprobadas con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`. Esta cifra corresponde a una ejecución anterior; no se volvió a ejecutar la suite durante esta actualización documental. Las pruebas de fuentes externas usan mocks.
+Tras el cambio del límite económico de Spain Jobs se ejecutaron 25 pruebas dirigidas a los ejecutores de las fuentes y la suite completa con `.\.venv\Scripts\python.exe -m unittest discover -s tests -v`: 376 pruebas aprobadas, sin fallos. Estas cifras corresponden a esa validación posterior al cambio; no se volvieron a ejecutar pruebas durante esta actualización documental. Las pruebas de fuentes externas usan mocks.
 
-Último commit al actualizar este documento: `2e6a66a feat: stabilize Apify integrations and job filtering`. Esta actualización documental no está confirmada. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
+Último commit al actualizar este documento: `606f621 fix: stabilize source notifications and update documentation`. Esta actualización documental no está confirmada. `config/config.json` está excluido de Git y se actualizó localmente sin mostrar sus valores.
 
 ## Pendiente
 
-1. Revisar ejecuciones adicionales de las fuentes externas y sus resultados; LinkedIn ya cuenta con una ejecución real satisfactoria comunicada.
+1. Revisar ejecuciones adicionales de las fuentes externas y sus resultados; LinkedIn y Spain Jobs cuentan con una ejecución real satisfactoria comunicada.
 2. Probar deduplicación entre ejecuciones y fuentes con almacenamiento temporal.
 3. Si se desea validar con un libro real, hacerlo posteriormente sobre una copia de trabajo indicada por el usuario; esta implementación se verificó solo con libros ficticios y temporales.
 4. Verificar en Apify Console los permisos que necesite cada Actor antes de ejecutarlo; el proyecto no consulta ni cambia permisos automáticamente.
@@ -151,4 +151,8 @@ El registro incorpora `spain_jobs` después de InfoJobs, Tecnoempleo, LinkedIn e
 
 El normalizador conserva `source` (dominio del portal), `sourceId`, el ID compuesto, fechas ISO y campos salariales; URL y campos obligatorios se validan. `remote` solo se convierte para `remote`, `hybrid` y `onsite`; `unknown` se omite. Si Empléate no publica empresa y marca confidencialidad, se usa `Empresa no publicada` y se guarda el indicador. `validThrough` se conserva como dato de origen, sin interpretarlo como caducidad.
 
-El Actor es comunitario, con poco uso y reciente; no se considera probado en producción. Su precio publicado parte de 0,96 USD por 1.000 anuncios. No se ejecutó ni se consumieron créditos. El ID interno confirmado desde Apify Console está en la tabla anterior y es el que utiliza el ejecutor; el Store ID permanece como referencia pública. No se modificaron permisos. Quedan registradas las cinco plazas externas; añadir otro portal requerirá sustituir o reconfigurar una plaza.
+La validación funcional real se realizó con el Actor `bibian~spain-jobs-scraper`, ID interno `pkRL2Qjbb12CMnyBX`, Run ID `408TbikRr5j1kucPw` y estado final `SUCCEEDED`. Se envió un límite económico de `0.03 USD` con `maxItems=1`; se recuperó el dataset con un registro y se normalizó una oferta. La importación produjo una oferta nueva y cero actualizadas; el almacenamiento quedó con cuatro ofertas. El filtrado clasificó una oferta como relevante con puntuación 6, cero descartadas y cero posibles duplicados.
+
+La incidencia anterior se observó con `0.01 USD`: Apify aceptó la petición, pero abortó la ejecución al alcanzar el límite económico. Con `0.03 USD`, la ejecución terminó correctamente. Se mantiene `maxItems=1`; no se ha demostrado que sea necesario elevar el límite a `0.05` o `0.10 USD`. `scripts/fuentes/apify.py` define un límite independiente `SPAIN_JOBS_MAX_TOTAL_CHARGE_USD = Decimal("0.03")`, aplicado exclusivamente a Spain Jobs. LinkedIn conserva su límite independiente de `0.003 USD`. El importe de `0.03 USD` es el máximo configurado, no el coste efectivo confirmado; el resultado de la aplicación no informó del cargo real.
+
+Spain Jobs queda validado funcionalmente en esta ejecución, incluida la recuperación del dataset, normalización, importación y clasificación. Este resultado no confirma el coste efectivo ni garantiza futuras ejecuciones o disponibilidad del Actor. El ID interno confirmado desde Apify Console es el que utiliza el ejecutor; el Store ID permanece como referencia pública. No se modificaron permisos. Quedan registradas las cinco plazas externas; añadir otro portal requerirá sustituir o reconfigurar una plaza.

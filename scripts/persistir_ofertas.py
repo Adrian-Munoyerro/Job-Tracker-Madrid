@@ -10,7 +10,11 @@ import tempfile
 from typing import Any
 import unicodedata
 
-from scripts.deduplicar_ofertas import DeduplicacionError, deduplicar_ofertas
+from scripts.deduplicar_ofertas import (
+    DeduplicacionError,
+    clave_url_normalizada,
+    deduplicar_ofertas,
+)
 
 
 class PersistenciaError(ValueError):
@@ -19,6 +23,8 @@ class PersistenciaError(ValueError):
 
 _RAIZ_PROYECTO = Path(__file__).resolve().parent.parent
 _SCHEMA_VERSION = 1
+_CAMPOS_PROCEDENCIA = ("source_actor", "source_run_id", "extraction_method", "captured_at")
+_CAMPOS_VOLATILES_ORDEN = frozenset({"captured_at", "source_run_id"})
 
 
 def _ahora_utc() -> str:
@@ -92,37 +98,187 @@ def _normalizar_fuente(source: str) -> str:
 
 
 def _clave_deteccion(deteccion: dict[str, Any]) -> tuple[str, str] | None:
-    """Devuelve la identidad de una detección si fuente e ID son utilizables."""
+    """Usa fuente+ID o, si falta, fuente+URL HTTP(S) normalizada."""
     source = deteccion.get("source")
     source_id = deteccion.get("source_id")
     if not isinstance(source, str) or not source.strip():
         return None
-    if isinstance(source_id, bool) or not isinstance(source_id, (str, int)):
-        return None
-    if isinstance(source_id, str) and not source_id.strip():
-        return None
-    return _normalizar_fuente(source), str(source_id).strip()
+    fuente_normalizada = _normalizar_fuente(source)
+    if (
+        not isinstance(source_id, bool)
+        and isinstance(source_id, (str, int))
+        and (not isinstance(source_id, str) or source_id.strip())
+    ):
+        return fuente_normalizada, f"id:{str(source_id).strip()}"
+
+    url = clave_url_normalizada(deteccion.get("url"))
+    if url is not None:
+        return fuente_normalizada, f"url:{url!r}"
+    return None
+
+
+def _tiene_valor(valor: Any) -> bool:
+    """Un valor vacío no debe borrar información ya persistida."""
+    if valor is None:
+        return False
+    if isinstance(valor, str):
+        return bool(valor.strip())
+    if isinstance(valor, (list, dict, tuple, set)):
+        return bool(valor)
+    return True
+
+
+def _fusionar_campos(
+    existentes: dict[str, Any], nuevos: dict[str, Any], *, reemplazar: bool = True
+) -> dict[str, Any]:
+    """Copia campos disponibles; opcionalmente solo completa huecos."""
+    resultado = deepcopy(existentes)
+    for campo, valor in nuevos.items():
+        if not _tiene_valor(valor):
+            continue
+        actual = resultado.get(campo)
+        if isinstance(actual, dict) and isinstance(valor, dict):
+            resultado[campo] = _fusionar_campos(
+                actual, valor, reemplazar=reemplazar
+            )
+            continue
+        if reemplazar or not _tiene_valor(resultado.get(campo)):
+            # Las listas son valores indivisibles: sustituir la lista completa
+            # cuando se actualiza; nunca combinar sus elementos por posición.
+            resultado[campo] = deepcopy(valor)
+    return resultado
 
 
 def _registrar_deteccion(
-    registro: dict[str, Any], oferta: dict[str, Any], momento: str
+    registro: dict[str, Any],
+    oferta: dict[str, Any],
+    momento: str,
+    *,
+    conservar_oferta: bool = False,
 ) -> None:
-    """Añade una procedencia nueva o actualiza la ya registrada."""
+    """Añade/actualiza una procedencia conservando metadatos disponibles."""
     deteccion = {
         "source": oferta.get("source"),
         "source_id": oferta.get("source_id"),
         "url": oferta.get("url"),
         "detected_at": momento,
     }
+    for campo in _CAMPOS_PROCEDENCIA:
+        valor = oferta.get(campo)
+        if _tiene_valor(valor):
+            deteccion[campo] = deepcopy(valor)
+    if conservar_oferta:
+        deteccion["offer"] = deepcopy(oferta)
+
     clave = _clave_deteccion(deteccion)
     if clave is not None:
         for existente in registro["detecciones"]:
             if _clave_deteccion(existente) == clave:
-                # Mantiene una sola entrada por fuente/ID y registra la URL vista más reciente.
-                existente["url"] = deteccion["url"]
-                existente["detected_at"] = momento
+                for campo, valor in deteccion.items():
+                    if campo in {"source", "source_id"}:
+                        continue
+                    if not _tiene_valor(valor):
+                        continue
+                    if campo == "offer" and isinstance(existente.get(campo), dict):
+                        existente[campo] = _fusionar_campos(existente[campo], valor)
+                    else:
+                        existente[campo] = deepcopy(valor)
                 return
     registro["detecciones"].append(deteccion)
+
+
+def _fechas_extremas(*valores: str) -> tuple[str, str]:
+    """Ordena ISO con zona en UTC; si hay fechas ambiguas, usa extremos léxicos.
+
+    Una fecha ingenua o inválida no se convierte a UTC. Si aparece alguna, no
+    se puede afirmar un orden cronológico común; se preservan los strings
+    originales elegidos por orden léxico estable, sin fabricar una zona/fecha.
+    """
+    if not valores:
+        return "", ""
+    interpretadas: list[tuple[datetime, str]] = []
+    for fecha in valores:
+        try:
+            parseada = datetime.fromisoformat(fecha.replace("Z", "+00:00"))
+            if parseada.tzinfo is None:
+                raise ValueError("timestamp sin zona")
+            interpretadas.append((parseada.astimezone(timezone.utc), fecha))
+        except (ValueError, OverflowError):
+            interpretadas = []
+            break
+    if len(interpretadas) == len(valores):
+        return min(interpretadas)[1], max(interpretadas)[1]
+    ordenadas = sorted(valores)
+    return ordenadas[0], ordenadas[-1]
+
+
+def _misma_procedencia(primera: dict[str, Any], segunda: dict[str, Any]) -> bool:
+    """Indica si dos ofertas comparten la identidad fuente/ID normalizada."""
+    clave_primera = _clave_deteccion(primera)
+    clave_segunda = _clave_deteccion(segunda)
+    return clave_primera is not None and clave_primera == clave_segunda
+
+
+def _fusionar_oferta(
+    canonica: dict[str, Any], observada: dict[str, Any], *, misma_fuente: bool
+) -> dict[str, Any]:
+    """Actualiza datos sin cambiar la identidad de la oferta canónica."""
+    resultado = _fusionar_campos(
+        canonica, observada, reemplazar=misma_fuente
+    )
+    if misma_fuente:
+        for campo in ("source", "source_id"):
+            if campo in canonica:
+                resultado[campo] = deepcopy(canonica[campo])
+    return resultado
+
+
+def _clave_orden_determinista(oferta: dict[str, Any]) -> str:
+    """Ordena por contenido estable, sin usar metadatos de ejecución/captura.
+
+    Los campos excluidos solo afectan al desempate de nuevas ofertas. Siguen
+    intactos en la oferta persistida y en las detecciones de cada procedencia.
+    """
+    try:
+        contenido_estable = {
+            campo: valor
+            for campo, valor in oferta.items()
+            if campo not in _CAMPOS_VOLATILES_ORDEN
+        }
+        return json.dumps(
+            contenido_estable,
+            ensure_ascii=False,
+            sort_keys=True,
+            separators=(",", ":"),
+        )
+    except (TypeError, ValueError) as error:
+        raise PersistenciaError(
+            "Las ofertas deben contener únicamente datos serializables como JSON."
+        ) from error
+
+
+def _fusionar_detecciones(destino: dict[str, Any], deteccion: dict[str, Any]) -> None:
+    """Incorpora una detección histórica sin perder campos adicionales."""
+    clave = _clave_deteccion(deteccion)
+    for existente in destino["detecciones"]:
+        if clave is not None and _clave_deteccion(existente) == clave:
+            existente_fecha = existente.get("detected_at")
+            nueva_fecha = deteccion.get("detected_at")
+            fecha_mas_reciente = nueva_fecha
+            if isinstance(existente_fecha, str) and isinstance(nueva_fecha, str):
+                _, fecha_mas_reciente = _fechas_extremas(existente_fecha, nueva_fecha)
+            for campo, valor in deteccion.items():
+                if campo in {"source", "source_id"} or not _tiene_valor(valor):
+                    continue
+                if campo == "detected_at":
+                    existente[campo] = fecha_mas_reciente
+                    continue
+                if campo == "offer" and isinstance(existente.get(campo), dict):
+                    existente[campo] = _fusionar_campos(existente[campo], valor)
+                else:
+                    existente[campo] = deepcopy(valor)
+            return
+    destino["detecciones"].append(deepcopy(deteccion))
 
 
 def _nuevo_registro(oferta: dict[str, Any], momento: str) -> dict[str, Any]:
@@ -195,6 +351,10 @@ def persistir_ofertas(
     la raíz del proyecto. ``nuevas`` y ``actualizadas`` son conteos; los
     posibles duplicados son los grupos devueltos por el deduplicador sobre la
     unión de registros previos y entradas de esta ejecución.
+
+    El reemplazo del archivo es atómico. No hay bloqueo entre procesos: se
+    presupone un único escritor local; CLI y GUI ejecutadas simultáneamente
+    podrían competir en el ciclo de lectura-modificación-escritura.
     """
     if not isinstance(ofertas, list) or any(not isinstance(oferta, dict) for oferta in ofertas):
         raise PersistenciaError("La entrada debe ser una lista de diccionarios de ofertas.")
@@ -205,7 +365,22 @@ def persistir_ofertas(
     almacenamiento = _leer_almacenamiento(ruta_almacenamiento)
     registros_anteriores = almacenamiento["offers"] if almacenamiento else []
     ofertas_anteriores = [registro["offer"] for registro in registros_anteriores]
-    ofertas_combinadas = ofertas_anteriores + ofertas
+    # Las ofertas ya almacenadas siguen siendo canónicas. Entre ofertas nuevas
+    # equivalentes, un orden JSON estable evita que el orden de selección de
+    # fuentes decida la representación canónica.
+    ofertas_ordenadas_con_indices = sorted(
+        enumerate(ofertas), key=lambda elemento: _clave_orden_determinista(elemento[1])
+    )
+    ofertas_ordenadas = [oferta for _, oferta in ofertas_ordenadas_con_indices]
+    indice_original_por_indice_ordenado = {
+        indice: indice for indice in range(len(registros_anteriores))
+    }
+    indice_original_por_indice_ordenado.update({
+        len(registros_anteriores) + indice_ordenado:
+        len(registros_anteriores) + indice_original
+        for indice_ordenado, (indice_original, _) in enumerate(ofertas_ordenadas_con_indices)
+    })
+    ofertas_combinadas = ofertas_anteriores + ofertas_ordenadas
 
     try:
         conservadas, confirmadas, posibles = deduplicar_ofertas(ofertas_combinadas)
@@ -233,19 +408,69 @@ def persistir_ofertas(
         else:
             nuevos_registros.append(_nuevo_registro(ofertas_combinadas[indice], momento))
 
-    ofertas_actualizadas_por_posicion: dict[int, dict[str, Any]] = {}
     indices_nuevas = [
         indice for indice in indices_conservados if indice >= len(registros_anteriores)
     ]
-    nuevas_ofertas = [deepcopy(ofertas_combinadas[indice]) for indice in indices_nuevas]
-    for indice_entrada, oferta in enumerate(ofertas, start=len(registros_anteriores)):
+    posiciones_actualizadas: set[int] = set()
+
+    # Fold every old record into its canonical record. This also compacts historic
+    # confirmed duplicates without dropping their source details or timestamps.
+    for indice, registro_antiguo in enumerate(registros_anteriores):
+        indice_canonico = indices_duplicados.get(indice, indice)
+        posicion = posicion_por_indice[indice_canonico]
+        destino = nuevos_registros[posicion]
+        oferta_antigua = registro_antiguo["offer"]
+        misma_fuente = _misma_procedencia(destino["offer"], oferta_antigua)
+        destino["offer"] = _fusionar_oferta(
+            destino["offer"], oferta_antigua, misma_fuente=misma_fuente
+        )
+        destino["first_seen_at"], destino["last_seen_at"] = _fechas_extremas(
+            destino["first_seen_at"], registro_antiguo["first_seen_at"],
+            destino["last_seen_at"], registro_antiguo["last_seen_at"],
+        )
+        for deteccion in registro_antiguo["detecciones"]:
+            _fusionar_detecciones(destino, deteccion)
+        if not registro_antiguo["detecciones"]:
+            _registrar_deteccion(
+                destino, oferta_antigua, registro_antiguo["last_seen_at"],
+                conservar_oferta=not misma_fuente,
+            )
+        elif not misma_fuente:
+            # An older schema record may not have retained the secondary payload.
+            _registrar_deteccion(
+                destino, oferta_antigua, registro_antiguo["last_seen_at"],
+                conservar_oferta=True,
+            )
+
+    # Process the current batch. Same-source observations refresh populated fields;
+    # cross-source URL matches only fill canonical gaps and retain the full offer
+    # on that source's detection.
+    for indice_entrada, oferta_entrada in enumerate(
+        ofertas_ordenadas, start=len(registros_anteriores)
+    ):
         indice_canonico = indices_duplicados.get(indice_entrada, indice_entrada)
         posicion = posicion_por_indice[indice_canonico]
-        registro = nuevos_registros[posicion]
-        registro["last_seen_at"] = momento
-        _registrar_deteccion(registro, oferta, momento)
+        destino = nuevos_registros[posicion]
+        misma_fuente = _misma_procedencia(destino["offer"], oferta_entrada)
+        destino["offer"] = _fusionar_oferta(
+            destino["offer"], oferta_entrada, misma_fuente=misma_fuente
+        )
+        destino["last_seen_at"] = momento
+        _registrar_deteccion(
+            destino, oferta_entrada, momento, conservar_oferta=not misma_fuente
+        )
         if indice_canonico < len(registros_anteriores):
-            ofertas_actualizadas_por_posicion.setdefault(posicion, deepcopy(oferta))
+            posiciones_actualizadas.add(posicion)
+
+    indices_nuevas.sort(key=lambda indice: indice_original_por_indice_ordenado[indice])
+    nuevas_ofertas = [
+        deepcopy(nuevos_registros[posicion_por_indice[indice]]["offer"])
+        for indice in indices_nuevas
+    ]
+    ofertas_actualizadas = [
+        deepcopy(nuevos_registros[posicion]["offer"])
+        for posicion in sorted(posiciones_actualizadas)
+    ]
 
     def oferta_con_fechas_persistencia(
         oferta: dict[str, Any], posicion: int
@@ -259,13 +484,16 @@ def persistir_ofertas(
 
     nuevas_ofertas_con_metadatos = [
         oferta_con_fechas_persistencia(
-            ofertas_combinadas[indice], posicion_por_indice[indice]
+            nuevos_registros[posicion_por_indice[indice]]["offer"],
+            posicion_por_indice[indice],
         )
         for indice in indices_nuevas
     ]
     ofertas_actualizadas_con_metadatos = [
         oferta_con_fechas_persistencia(oferta, posicion)
-        for posicion, oferta in ofertas_actualizadas_por_posicion.items()
+        for posicion, oferta in zip(
+            sorted(posiciones_actualizadas), ofertas_actualizadas, strict=True
+        )
     ]
 
     nuevo_almacenamiento = {
@@ -275,17 +503,28 @@ def persistir_ofertas(
     }
     _escribir_atomico(ruta_almacenamiento, nuevo_almacenamiento, almacenamiento is not None)
 
+    posibles_publicos = deepcopy(posibles)
+    for grupo in posibles_publicos:
+        pares = sorted(
+            zip(grupo["indices_originales"], grupo["ofertas"], strict=True),
+            key=lambda par: indice_original_por_indice_ordenado[par[0]],
+        )
+        grupo["indices_originales"] = [
+            indice_original_por_indice_ordenado[indice] for indice, _ in pares
+        ]
+        grupo["ofertas"] = [oferta for _, oferta in pares]
+
     return {
         # Se conservan los conteos y la clave histórica para compatibilidad.
         "nuevas": len(nuevas_ofertas),
-        "actualizadas": len(ofertas_actualizadas_por_posicion),
+        "actualizadas": len(posiciones_actualizadas),
         "nuevas_ofertas": nuevas_ofertas,
-        "ofertas_actualizadas": list(ofertas_actualizadas_por_posicion.values()),
+        "ofertas_actualizadas": ofertas_actualizadas,
         # Contratos aditivos para consumidores que necesitan fechas de detección.
         "nuevas_ofertas_con_metadatos": nuevas_ofertas_con_metadatos,
         "ofertas_actualizadas_con_metadatos": ofertas_actualizadas_con_metadatos,
         "total_almacenado": len(nuevos_registros),
-        "posibles_duplicados": posibles,
+        "posibles_duplicados": posibles_publicos,
         "ruta": ruta_almacenamiento,
         "ruta_almacenamiento": ruta_almacenamiento,
     }

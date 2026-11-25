@@ -6,7 +6,7 @@ from pathlib import Path
 import json
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from scripts.fuentes.contratos import ResultadoFuente
 from scripts.fuentes.registro import DefinicionFuente, RegistroFuentes
@@ -15,6 +15,7 @@ from scripts.historial_ejecuciones import (
     consultar_ejecuciones,
     registrar_ejecucion,
 )
+from scripts.persistir_ofertas import persistir_ofertas as persistir_ofertas_real
 from scripts.servicios.busqueda import DependenciasBusqueda, ejecutar_busqueda
 
 
@@ -233,6 +234,46 @@ class ServicioBusquedaTests(unittest.TestCase):
         self.assertEqual(guardadas[0]["source_results"][0]["offer_count"], 1)
         self.assertNotIn("https://empleo.example/1", contenido)
         self.assertNotIn('"company"', contenido)
+
+    def test_servicio_devuelve_actualizacion_con_datos_historicos_conservados(self):
+        original = oferta()
+        original["salary"] = "30k"
+        actualizada = oferta()
+        actualizada["description"] = "Descripción nueva"
+        actualizada["salary"] = ""
+        entregadas = iter(([original], [actualizada]))
+        adaptador = lambda: Adaptador(next(entregadas))
+        deps = self.deps([
+            DefinicionFuente("feed", "Feed", adaptador),
+        ], persistir_ofertas=persistir_ofertas_real)
+
+        with tempfile.TemporaryDirectory() as temporal:
+            raiz = Path(temporal) / "project"
+            raiz.mkdir()
+            storage = raiz / "data" / "offers.json"
+            history = raiz / "history.json"
+            with patch("scripts.persistir_ofertas._RAIZ_PROYECTO", raiz):
+                with patch(
+                    "scripts.persistir_ofertas._ahora_utc",
+                    side_effect=("2026-11-17T10:00:00+00:00", "2026-11-17T11:00:00+00:00"),
+                ):
+                    ejecutar_busqueda(
+                        fuentes=("feed",), ruta_almacenamiento=storage,
+                        ruta_historial=history, dependencias=deps,
+                    )
+                    resultado = ejecutar_busqueda(
+                        fuentes=("feed",), ruta_almacenamiento=storage,
+                        ruta_historial=history, dependencias=deps,
+                    )
+
+            almacen = json.loads(storage.read_text(encoding="utf-8"))
+
+        self.assertEqual(resultado.estado, "exito")
+        self.assertEqual(resultado.ofertas_actualizadas[0]["description"], "Descripción nueva")
+        self.assertEqual(resultado.ofertas_actualizadas[0]["salary"], "30k")
+        self.assertEqual(almacen["offers"][0]["offer"]["salary"], "30k")
+        self.assertEqual(almacen["offers"][0]["first_seen_at"], "2026-11-17T10:00:00+00:00")
+        self.assertEqual(almacen["offers"][0]["last_seen_at"], "2026-11-17T11:00:00+00:00")
 
 
 if __name__ == "__main__":

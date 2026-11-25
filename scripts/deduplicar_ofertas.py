@@ -17,7 +17,6 @@ _PARAMETROS_SEGUIMIENTO = {
     "mc_cid",
     "mc_eid",
     "msclkid",
-    "ref",
     "refid",
     "referrer",
     "referrerid",
@@ -93,6 +92,11 @@ def _clave_url(valor: Any) -> tuple[Any, ...] | None:
     consulta = tuple(sorted(parametros))
 
     return grupo_esquema, hostname, puerto_normalizado, ruta, consulta
+
+
+def clave_url_normalizada(valor: Any) -> tuple[Any, ...] | None:
+    """Expone la clave URL validada para reutilizarla al identificar detecciones."""
+    return _clave_url(valor)
 
 
 def _clave_posible(oferta: dict[str, Any]) -> tuple[str, str, str] | None:

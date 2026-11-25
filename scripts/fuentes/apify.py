@@ -30,6 +30,7 @@ INDEED_ACTOR_ID = "BIeK7ZcYUrdxDgOEQ"
 INDEED_ACTOR_STORE_ID = "kaix/indeed-scraper"
 SPAIN_JOBS_ACTOR_ID = "pkRL2Qjbb12CMnyBX"
 SPAIN_JOBS_ACTOR_STORE_ID = "bibian/spain-jobs-scraper"
+SPAIN_JOBS_MAX_TOTAL_CHARGE_USD = Decimal("0.03")
 _RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
 
 
@@ -385,4 +386,9 @@ def ejecutar_actor_spain_jobs(
     limite_actor = run_input.get("maxItems")
     if type(limite_actor) is not int or limite_actor != max_items:
         raise ApifyInputError("maxItems debe coincidir con el límite global de ejecución.")
-    return _ejecutar_actor(SPAIN_JOBS_ACTOR_ID, run_input, max_items)
+    return _ejecutar_actor(
+        SPAIN_JOBS_ACTOR_ID,
+        run_input,
+        max_items,
+        max_total_charge_usd=SPAIN_JOBS_MAX_TOTAL_CHARGE_USD,
+    )

@@ -110,6 +110,41 @@ class DeduplicarOfertasTests(unittest.TestCase):
 
         self.assertEqual(len(confirmadas), 1)
 
+    def test_ref_se_conserva_como_parametro_potencialmente_identificador(self) -> None:
+        primera = oferta(url="https://example.com/jobs?ref=vacante-1")
+        segunda = oferta(
+            source="portal-b", source_id="2",
+            url="https://example.com/jobs?ref=vacante-2",
+        )
+
+        conservadas, confirmadas, _ = deduplicar_ofertas([primera, segunda])
+
+        self.assertEqual(len(conservadas), 2)
+        self.assertEqual(confirmadas, [])
+
+    def test_id_de_origen_distingue_mayusculas_y_normaliza_entero_a_texto(self) -> None:
+        mayuscula = oferta(source_id="ABC", url="https://a.example/1")
+        minuscula = oferta(source_id="abc", url="https://b.example/2")
+        numero = oferta(source_id=42, url="https://c.example/3")
+        numero_texto = oferta(source_id="42", url="https://d.example/4")
+
+        conservadas, confirmadas, _ = deduplicar_ofertas(
+            [mayuscula, minuscula, numero, numero_texto]
+        )
+
+        self.assertEqual(len(conservadas), 3)
+        self.assertEqual(len(confirmadas), 1)
+        self.assertEqual(confirmadas[0]["criterio"], "source_id")
+
+    def test_id_con_ceros_iniciales_no_se_confunde_con_entero(self) -> None:
+        conservadas, confirmadas, _ = deduplicar_ofertas([
+            oferta(source_id="001", url="https://a.example/1"),
+            oferta(source_id=1, url="https://b.example/2"),
+        ])
+
+        self.assertEqual(len(conservadas), 2)
+        self.assertEqual(confirmadas, [])
+
     def test_posibles_duplicados_por_empresa_puesto_y_ubicacion(self) -> None:
         primera = oferta(url="https://portal-a.example/jobs/1")
         segunda = oferta(
