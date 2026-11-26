@@ -90,6 +90,7 @@ def ejecutar_busqueda(
     ruta_excel_original: str | Path | None = None,
     ruta_excel_salida: str | Path | None = None,
     ruta_historial: str | Path | None = None,
+    max_results_per_source: int | None = None,
     notificar_ejecucion: NotificadorEjecucion | None = None,
     notificar_error: NotificadorErrorFuente | None = None,
     dependencias: DependenciasBusqueda | None = None,
@@ -101,6 +102,10 @@ def ejecutar_busqueda(
     vuelven a clasificar únicamente si se solicita exportación Excel.
     """
     deps = dependencias or DependenciasBusqueda()
+    if max_results_per_source is not None and (
+        type(max_results_per_source) is not int or not 1 <= max_results_per_source <= 10
+    ):
+        return _resultado_error("max_results_per_source debe ser un entero entre 1 y 10.", 2)
     exportar = ruta_excel_original is not None or ruta_excel_salida is not None
     if (ruta_excel_original is None) != (ruta_excel_salida is None):
         return _resultado_error(
@@ -207,6 +212,7 @@ def ejecutar_busqueda(
         confirm_run=confirm_run,
         notificar_ejecucion=notificar,
         notificar_error=notificar_error,
+        max_results_per_source=max_results_per_source,
     )
     try:
         orquestacion = deps.orquestar_fuentes(fuentes, contexto, deps.registro_fuentes)

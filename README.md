@@ -75,7 +75,7 @@ Los Actors pueden generar cargos de Apify; los costes, permisos y disponibilidad
 
 ### Límite de resultados
 
-El perfil de búsqueda usa un valor predeterminado de **5 ofertas por fuente** y permite configurar de **1 a 10**. Es un límite individual por fuente, no un total global. Si se ejecutan las cinco fuentes externas, el máximo teórico es 25 con el valor predeterminado y 50 con el máximo configurable; los resultados reales pueden ser inferiores por disponibilidad, filtros, duplicados o resultados devueltos por cada Actor. Aumentar el límite puede incrementar el consumo de Apify. Estos máximos no son resultados garantizados.
+En **Fuentes** puedes elegir **5 o 10 ofertas por fuente**; la selección se guarda localmente en `config/busqueda.json`. Los perfiles anteriores con valores de 1 a 10 siguen siendo válidos; al abrir la página, valores inferiores a 5 se ajustan a 5, el menor valor disponible en el selector. El límite es individual por fuente, no un total global. Si se ejecutan las cinco fuentes externas, el máximo teórico es 25 con 5 o 50 con 10; JSON local no cuenta como Actor externo. Los resultados reales pueden ser inferiores por disponibilidad, filtros, duplicados o respuestas de cada Actor. Aumentar el límite puede incrementar el consumo de Apify; no se estima un coste monetario. Estos máximos no son resultados garantizados.
 
 Excel es opcional. Configura desde **Fuentes** el libro original (solo lectura) y la ruta de salida de trabajo. La aplicación mantiene una copia de trabajo separada y crea una copia de seguridad antes de reemplazar una salida existente.
 

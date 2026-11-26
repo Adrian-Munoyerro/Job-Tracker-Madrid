@@ -112,6 +112,25 @@ class ServicioBusquedaTests(unittest.TestCase):
         deps.persistir_ofertas.assert_called_once()
         self.assertEqual(deps.persistir_ofertas.call_args.args[0], [una, dos])
 
+    def test_limite_seleccionado_llega_al_contexto_de_las_fuentes(self):
+        recibidos = []
+
+        def orquestar(_fuentes, contexto, _registro):
+            recibidos.append(contexto.max_results_per_source)
+            from scripts.fuentes.contratos import ResultadoOrquestacion
+            return ResultadoOrquestacion(ofertas=[], fuentes=[
+                ResultadoFuente("json", "JSON", "exito", [])
+            ])
+
+        deps = self.deps([
+            DefinicionFuente("json", "JSON", lambda: Adaptador())
+        ], orquestar_fuentes=Mock(side_effect=orquestar))
+        resultado = ejecutar_busqueda(
+            fuentes=("json",), max_results_per_source=10, dependencias=deps
+        )
+        self.assertEqual(resultado.estado, "exito")
+        self.assertEqual(recibidos, [10])
+
     def test_fuente_facturable_exige_confirmacion_antes_de_cargar_configuracion(self):
         crear = Mock(side_effect=AssertionError("no debe crear el adaptador"))
         deps = self.deps([

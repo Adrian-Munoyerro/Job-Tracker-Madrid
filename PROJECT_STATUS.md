@@ -15,7 +15,7 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4`, `keyrin
 - `scripts/fuentes/infojobs.py`: normaliza resultados InfoJobs y añade procedencia.
 - `scripts/fuentes/tecnoempleo.py` y `scripts/fuentes/adaptador_tecnoempleo.py`: normalizan el esquema documentado de Tecnoempleo, validan campos y delegan la ejecución al cliente Apify.
 - `scripts/fuentes/configuracion_tecnoempleo.py`: carga configuración de búsqueda propia, con una plantilla pública y un override local ignorado por Git; limita `maxResults` a 10.
-- `scripts/perfil_busqueda.py`: carga y valida el perfil compartido desde `config/busqueda.json` o su plantilla. El valor predeterminado es 5 resultados por fuente y admite límites de 1 a 10.
+- `scripts/perfil_busqueda.py`: carga y valida el perfil compartido desde `config/busqueda.json` o su plantilla. La página Fuentes permite seleccionar y guardar 5 o 10 resultados por fuente; el perfil conserva validación compatible con valores de 1 a 10. La selección se transmite por el servicio y contexto compartido a los cinco adaptadores, que mantienen la traducción de sus parámetros propios.
 - `scripts/fuentes/linkedin.py`, `configuracion_linkedin.py` y `adaptador_linkedin.py`: normaliza el esquema y conserva la procedencia; el adaptador delega la ejecución en `scripts/fuentes/apify.py`, que invoca el ID interno `hKByXkMQaC5Qt9UMN` correspondiente al Store ID `curious_coder/linkedin-jobs-scraper`. Extrae solo requisitos explícitos e inequívocos de experiencia mínima desde la descripción; no infiere modalidad.
 - `scripts/fuentes/apify.py`: crea cliente, comprueba InfoJobs y ejecuta los Actors permitidos con límites y errores sanitizados.
 - `scripts/credenciales_apify.py`: resuelve `APIFY_TOKEN` con precedencia variable de entorno, almacén nativo del sistema y `.env` heredado; solo acepta backends Windows Credential Manager, macOS Keychain, Linux Secret Service o KWallet. La UI recibe estado/origen sin el token. Si el backend nativo falta o falla, no se guarda en texto plano.
@@ -141,7 +141,7 @@ Ejecutar desde PowerShell:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-La suite completa ejecutada para esta actualización obtuvo **453 pruebas aprobadas y ninguna fallida**. Incluye los tests del perfil con valor predeterminado y límites actualizados; no ejecutó Actors ni llamadas a Apify.
+La suite completa ejecutada para esta actualización obtuvo **462 pruebas aprobadas y ninguna fallida**. Incluye los tests del perfil con valor predeterminado y límites actualizados; no ejecutó Actors ni llamadas a Apify.
 
 Commits recientes verificados:
 

@@ -33,7 +33,12 @@ from scripts.filtrar_ofertas import filtrar_ofertas
 from scripts.fuentes.registro import REGISTRO_FUENTES, DefinicionFuente
 from scripts.fuentes.diagnosticos import DiagnosticoTecnicoFuente, formatear_diagnostico_fuente
 from scripts.historial_ejecuciones import HistorialEjecucionesError, consultar_ejecuciones
-from scripts.perfil_busqueda import PerfilBusquedaError, cargar_perfil_busqueda
+from scripts.perfil_busqueda import (
+    LIMITES_UI,
+    PerfilBusquedaError,
+    cargar_perfil_busqueda,
+    guardar_limite_resultados,
+)
 from scripts.servicios.busqueda import ResultadoBusqueda, ejecutar_busqueda
 from scripts.sincronizar_excel import (
     guardar_y_sincronizar_decision,
@@ -472,6 +477,7 @@ async def ejecutar_busqueda_desde_ui(
     fuentes: Sequence[str],
     *,
     confirm_run: bool,
+    max_results_per_source: int | None = None,
     runner: Callable[..., ResultadoBusqueda] | None = None,
     io_bound: Callable[..., Any] | None = None,
     on_progress: Callable[[str, Mapping[str, Any]], None] | None = None,
@@ -505,6 +511,7 @@ async def ejecutar_busqueda_desde_ui(
                 funcion,
                 fuentes=ids,
                 confirm_run=confirm_run,
+                max_results_per_source=max_results_per_source,
                 notificar_ejecucion=on_progress,
                 notificar_error=on_error,
             )
@@ -680,10 +687,17 @@ def _render_dashboard(*, demo: bool = False) -> None:
 
 def _render_fuentes() -> None:
     fuentes = obtener_fuentes_disponibles()
+    error_perfil = False
     try:
-        max_resultados = cargar_perfil_busqueda()["max_results_per_source"]
+        max_guardado = cargar_perfil_busqueda()["max_results_per_source"]
+        max_resultados = max_guardado if max_guardado in LIMITES_UI else 5
+        if max_guardado != max_resultados:
+            # Los perfiles antiguos de 1–4 siguen siendo válidos; la UI los
+            # migra al menor valor que ofrece el selector y lo persiste.
+            guardar_limite_resultados(max_resultados)
     except PerfilBusquedaError:
         max_resultados = None
+        error_perfil = True
 
     checkboxes: dict[str, Any] = {}
     estados: dict[str, Any] = {}
@@ -784,12 +798,36 @@ def _render_fuentes() -> None:
             ui.label(
                 "El límite se aplica a resultados recuperados por cada conector externo; no se muestran aquí tus términos ni ubicación."
             ).classes("sources-profile-detail")
-        texto_limite = (
-            f"Hasta {max_resultados} resultados por conector"
-            if max_resultados is not None
-            else "Límite por conector no disponible"
-        )
-        ui.label(texto_limite).classes("sources-profile-limit")
+        selector_limite = ui.select(
+            options=["5 ofertas", "10 ofertas"],
+            value=f"{max_resultados} ofertas" if max_resultados is not None else None,
+            label="Límite de ofertas por fuente",
+        ).classes("sources-profile-limit")
+        if error_perfil:
+            ui.label(
+                "No se pudo cargar o guardar el perfil. Corrige la configuración antes de ejecutar una búsqueda."
+            ).classes("sources-search-status sources-status-error")
+            selector_limite.disable()
+
+    limite_actual = {"value": max_resultados}
+
+    async def guardar_cambio_limite(evento: Any) -> None:
+        valor = getattr(evento, "value", selector_limite.value)
+        try:
+            nuevo_limite = int(str(valor).split()[0])
+            if nuevo_limite not in LIMITES_UI:
+                raise ValueError
+            await run.io_bound(guardar_limite_resultados, nuevo_limite)
+        except (ValueError, PerfilBusquedaError):
+            selector_limite.set_value(
+                f"{limite_actual['value']} ofertas" if limite_actual["value"] is not None else None
+            )
+            ui.notify("No se pudo guardar el límite de búsqueda.", type="negative")
+            return
+        limite_actual["value"] = nuevo_limite
+        ui.notify(f"Límite guardado: {nuevo_limite} ofertas por fuente.", type="positive")
+
+    selector_limite.on_value_change(guardar_cambio_limite)
 
     with ui.element("div").classes("sources-card-grid"):
         for fuente in fuentes:
@@ -892,6 +930,9 @@ def _render_fuentes() -> None:
         )
 
     async def iniciar() -> None:
+        if limite_actual["value"] is None:
+            actualizar_estado("No se pudo cargar el límite de búsqueda; no se inició ninguna fuente.", "error")
+            return
         seleccion = [fuente_id for fuente_id, checkbox in checkboxes.items() if checkbox.value]
         if not seleccion:
             actualizar_estado("Selecciona al menos una fuente antes de iniciar.", "error")
@@ -912,11 +953,18 @@ def _render_fuentes() -> None:
                     with ui.row().classes("sources-confirm-row w-full"):
                         ui.label(fuente.nombre).classes("sources-result-name")
                         ui.label(tipo).classes(tipo_clase)
-            limite_confirmacion.set_text(
-                f"Límite configurado: hasta {max_resultados} resultados por conector externo."
-                if max_resultados is not None
-                else "Límite de resultados por conector no disponible en el perfil actual."
-            )
+            cantidad_externas = sum(fuente.es_externa for fuente in definiciones)
+            nombres_externos = ", ".join(fuente.nombre for fuente in definiciones if fuente.es_externa)
+            limite = limite_actual["value"]
+            total_teorico = cantidad_externas * limite if limite is not None else None
+            if cantidad_externas:
+                limite_confirmacion.set_text(
+                    f"Conectores externos: {nombres_externos}. Límite: {limite} ofertas por fuente; "
+                    f"máximo teórico conjunto: {total_teorico} ofertas. "
+                    "JSON local no cuenta como Actor externo."
+                )
+            else:
+                limite_confirmacion.set_text("La fuente seleccionada es local; no se ejecutará ningún Actor de Apify.")
             confirmada = bool(await dialog)
             if not confirmada:
                 actualizar_estado("Búsqueda cancelada; no se ejecutó ninguna fuente.", "neutral")
@@ -944,6 +992,7 @@ def _render_fuentes() -> None:
             respuesta = await ejecutar_busqueda_desde_ui(
                 seleccion,
                 confirm_run=confirmada,
+                max_results_per_source=limite_actual["value"],
                 on_progress=notificar,
                 on_error=_registrar_diagnostico_terminal,
             )

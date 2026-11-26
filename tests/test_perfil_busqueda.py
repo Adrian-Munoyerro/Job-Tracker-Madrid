@@ -9,6 +9,8 @@ from unittest.mock import patch
 from scripts.perfil_busqueda import (
     PerfilBusquedaError,
     cargar_perfil_busqueda,
+    guardar_limite_resultados,
+    perfil_con_limite_contexto,
     validar_perfil_busqueda,
 )
 
@@ -80,6 +82,31 @@ class PerfilBusquedaTests(unittest.TestCase):
                 self.assertRaises(PerfilBusquedaError),
             ):
                 cargar_perfil_busqueda()
+
+    def test_guarda_y_recarga_limite_sin_perder_perfil_y_permite_volver_a_cinco(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            ruta = Path(temporal) / "config" / "busqueda.json"
+            guardar_limite_resultados(10, ruta)
+            self.assertEqual(cargar_perfil_busqueda(ruta)["max_results_per_source"], 10)
+            perfil = cargar_perfil_busqueda(ruta)
+            self.assertEqual(perfil["location"], "Madrid")
+            self.assertEqual(len(perfil["keywords"]), 5)
+            guardar_limite_resultados(5, ruta)
+            self.assertEqual(cargar_perfil_busqueda(ruta)["max_results_per_source"], 5)
+
+    def test_guardado_selector_rechaza_valores_fuera_de_cinco_o_diez(self) -> None:
+        with tempfile.TemporaryDirectory() as temporal:
+            ruta = Path(temporal) / "busqueda.json"
+            for valor in (1, 4, 11, True):
+                with self.subTest(valor=valor), self.assertRaises(PerfilBusquedaError):
+                    guardar_limite_resultados(valor, ruta)
+
+    def test_limite_explicito_de_contexto_sustituye_perfil_sin_mutarlo(self) -> None:
+        perfil = cargar_perfil_busqueda(EJEMPLO)
+        contexto = type("Contexto", (), {"max_results_per_source": 10})()
+        resultado = perfil_con_limite_contexto(perfil, contexto)
+        self.assertEqual(resultado["max_results_per_source"], 10)
+        self.assertEqual(perfil["max_results_per_source"], 5)
 
 
 if __name__ == "__main__":

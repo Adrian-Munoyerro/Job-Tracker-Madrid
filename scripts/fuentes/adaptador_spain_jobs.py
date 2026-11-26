@@ -17,7 +17,11 @@ from scripts.fuentes.configuracion_spain_jobs import (
 from scripts.fuentes.contratos import ContextoFuente, ErrorAdaptadorFuente, Oferta
 from scripts.fuentes.diagnosticos import diagnosticar_excepcion
 from scripts.fuentes.spain_jobs import SpainJobsDataError, normalizar_ofertas_spain_jobs
-from scripts.perfil_busqueda import PerfilBusquedaError, cargar_perfil_busqueda
+from scripts.perfil_busqueda import (
+    PerfilBusquedaError,
+    cargar_perfil_busqueda,
+    perfil_con_limite_contexto,
+)
 
 
 def construir_entrada_spain_jobs(
@@ -52,7 +56,7 @@ class AdaptadorSpainJobs:
             ) from error
 
         try:
-            perfil = cargar_perfil_busqueda()
+            perfil = perfil_con_limite_contexto(cargar_perfil_busqueda(), contexto)
         except PerfilBusquedaError as error:
             raise ErrorAdaptadorFuente(
                 "No se pudo cargar el perfil común de búsqueda.",

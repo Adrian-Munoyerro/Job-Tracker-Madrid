@@ -35,6 +35,7 @@ class ContextoFuente:
     confirm_run: bool = False
     notificar_ejecucion: NotificarEjecucion | None = None
     notificar_error: NotificarErrorFuente | None = None
+    max_results_per_source: int | None = None
 
 
 class AdaptadorFuente(Protocol):

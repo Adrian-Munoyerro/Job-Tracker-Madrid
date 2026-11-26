@@ -21,7 +21,11 @@ from scripts.fuentes.tecnoempleo import (
     TecnoempleoDataError,
     normalizar_ofertas_tecnoempleo,
 )
-from scripts.perfil_busqueda import PerfilBusquedaError, cargar_perfil_busqueda
+from scripts.perfil_busqueda import (
+    PerfilBusquedaError,
+    cargar_perfil_busqueda,
+    perfil_con_limite_contexto,
+)
 
 
 class AdaptadorTecnoempleo:
@@ -41,7 +45,7 @@ class AdaptadorTecnoempleo:
                 diagnostico=diagnosticar_excepcion(error, "source_config"),
             ) from error
         try:
-            perfil = cargar_perfil_busqueda()
+            perfil = perfil_con_limite_contexto(cargar_perfil_busqueda(), contexto)
         except PerfilBusquedaError as error:
             raise ErrorAdaptadorFuente(
                 "No se pudo cargar el perfil de búsqueda.",

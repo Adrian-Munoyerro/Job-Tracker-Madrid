@@ -133,7 +133,7 @@ def pagina_fuentes_falsa(*, rutas_excel=None, respuesta_busqueda=None):
     """Renderiza Fuentes con todos los accesos de escritura/ejecución simulados."""
     controles = {
         "elementos": [], "labels": [], "checkboxes": [], "botones": [],
-        "inputs": [], "spinners": [],
+        "inputs": [], "spinners": [], "selects": [],
     }
 
     def guardar(lista, componente):
@@ -156,6 +156,9 @@ def pagina_fuentes_falsa(*, rutas_excel=None, respuesta_busqueda=None):
     def crear_input(*args, **kwargs):
         return guardar(controles["inputs"], crear_componente(*args, **kwargs))
 
+    def crear_select(*args, **kwargs):
+        return guardar(controles["selects"], crear_componente(*args, **kwargs))
+
     respuesta = respuesta_busqueda or {"estado": "error", "mensaje": "resultado simulado"}
     with ExitStack() as stack:
         for nombre in ("element", "row", "column", "card"):
@@ -169,6 +172,7 @@ def pagina_fuentes_falsa(*, rutas_excel=None, respuesta_busqueda=None):
         stack.enter_context(patch.object(web_app.ui, "checkbox", side_effect=crear_checkbox))
         stack.enter_context(patch.object(web_app.ui, "button", side_effect=crear_boton))
         stack.enter_context(patch.object(web_app.ui, "input", side_effect=crear_input))
+        stack.enter_context(patch.object(web_app.ui, "select", side_effect=crear_select))
         stack.enter_context(
             patch.object(
                 web_app.ui, "spinner",
@@ -185,6 +189,7 @@ def pagina_fuentes_falsa(*, rutas_excel=None, respuesta_busqueda=None):
                 return_value={"location": "Madrid", "keywords": ["término privado"], "max_results_per_source": 4},
             )
         )
+        guardar_limite = stack.enter_context(patch.object(web_app, "guardar_limite_resultados"))
         stack.enter_context(
             patch.object(
                 web_app, "cargar_configuracion_excel",
@@ -231,6 +236,8 @@ def pagina_fuentes_falsa(*, rutas_excel=None, respuesta_busqueda=None):
             "estados_seleccion": estados, "estado_general": estado_general,
             "resumen": resumen, "guardar_excel": guardar_excel, "ejecutar": ejecutar,
             "guardar_token": guardar_token, "eliminar_token": eliminar_token,
+            "guardar_limite": guardar_limite,
+            "selector_limite": controles["selects"][0],
         }
 
 
@@ -748,7 +755,9 @@ class WebSourcesUITests(unittest.IsolatedAsyncioTestCase):
             texto_labels = " ".join(label.text for label in controles["labels"])
             self.assertIn("JSON local", texto_labels)
             self.assertIn("Tecnoempleo mediante Apify", texto_labels)
-            self.assertIn("Límite configurado: hasta 4 resultados", texto_labels)
+            self.assertIn("Límite: 5 ofertas por fuente", texto_labels)
+            self.assertIn("máximo teórico conjunto: 5 ofertas", texto_labels)
+            self.assertIn("JSON local no cuenta como Actor externo", texto_labels)
             self.assertIn("Búsqueda cancelada", controles["estado_general"].text)
             controles["ejecutar"].assert_not_awaited()
 
@@ -773,6 +782,7 @@ class WebSourcesUITests(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("Ejecutando fuentes", controles["estado_general"].text)
                 self.assertEqual(fuentes, ["json"])
                 self.assertFalse(kwargs["confirm_run"])
+                self.assertEqual(kwargs["max_results_per_source"], 5)
                 return {"resultado": resultado}
 
             controles["ejecutar"].side_effect = ejecutar_simulado
@@ -787,6 +797,52 @@ class WebSourcesUITests(unittest.IsolatedAsyncioTestCase):
             )
             self.assertFalse(controles["spinners"][0].visible)
             self.assertFalse(controles["botones_por_texto"]["Iniciar búsqueda"].disabled)
+
+    async def test_selector_limite_persistente_acepta_cinco_y_diez(self):
+        with pagina_fuentes_falsa() as controles:
+            selector = controles["selector_limite"]
+            self.assertEqual(selector.value, "5 ofertas")
+            self.assertEqual(selector.kwargs["options"], ["5 ofertas", "10 ofertas"])
+            selector.value = "10 ofertas"
+            await selector.callback_cambio(SimpleNamespace(value="10 ofertas"))
+            self.assertEqual(controles["guardar_limite"].call_args_list[0].args, (5,))
+            self.assertEqual(controles["guardar_limite"].call_args_list[1].args, (10,))
+            self.assertEqual(selector.value, "10 ofertas")
+            selector.value = "5 ofertas"
+            await selector.callback_cambio(SimpleNamespace(value="5 ofertas"))
+            self.assertEqual(controles["guardar_limite"].call_args.args, (5,))
+
+    async def test_confirmacion_calcula_total_solo_con_conectores_externos(self):
+        with pagina_fuentes_falsa() as controles:
+            for fuente_id in ("json", "linkedin", "indeed"):
+                checkbox = controles["checkboxes_por_id"][fuente_id]
+                checkbox.value = True
+                checkbox.callback_cambio(None)
+            controles["botones_por_texto"]["Confirmar y ejecutar"].callback_click()
+            controles["ejecutar"].return_value = {"estado": "error", "mensaje": "simulado"}
+            await controles["botones_por_texto"]["Iniciar búsqueda"].callback_click()
+            confirmacion = next(
+                etiqueta.text for etiqueta in controles["labels"]
+                if "Conectores externos:" in etiqueta.text
+            )
+            self.assertIn("LinkedIn mediante Apify", confirmacion)
+            self.assertIn("Indeed mediante Apify", confirmacion)
+            self.assertIn("máximo teórico conjunto: 10 ofertas", confirmacion)
+            self.assertIn("JSON local no cuenta", confirmacion)
+            controles["ejecutar"].assert_awaited_once()
+
+    async def test_limite_seleccionado_en_fuentes_se_usa_en_busqueda_siguiente(self):
+        with pagina_fuentes_falsa() as controles:
+            selector = controles["selector_limite"]
+            selector.value = "10 ofertas"
+            await selector.callback_cambio(SimpleNamespace(value="10 ofertas"))
+            json_checkbox = controles["checkboxes_por_id"]["json"]
+            json_checkbox.value = True
+            controles["ejecutar"].return_value = {"estado": "error", "mensaje": "simulado"}
+            await controles["botones_por_texto"]["Iniciar búsqueda"].callback_click()
+            self.assertEqual(
+                controles["ejecutar"].call_args.kwargs["max_results_per_source"], 10
+            )
 
     async def test_fallo_de_inicio_muestra_estado_de_error_sin_motor_real(self):
         with pagina_fuentes_falsa(respuesta_busqueda={"estado": "error", "mensaje": "Fallo simulado"}) as controles:
@@ -882,6 +938,14 @@ class WebSearchTests(unittest.IsolatedAsyncioTestCase):
         argumentos = runner.call_args.kwargs
         self.assertEqual(argumentos["fuentes"], ("json",))
         self.assertFalse(argumentos["confirm_run"])
+
+    async def test_limite_ui_se_transmite_al_servicio(self):
+        runner = Mock(return_value=resultado_busqueda(imported=[]))
+        await web_app.ejecutar_busqueda_desde_ui(
+            ["json"], confirm_run=False, max_results_per_source=10,
+            runner=runner, io_bound=self._inline_io,
+        )
+        self.assertEqual(runner.call_args.kwargs["max_results_per_source"], 10)
 
     async def test_sin_fuentes_seleccionadas_no_llama_al_servicio(self):
         runner = Mock()

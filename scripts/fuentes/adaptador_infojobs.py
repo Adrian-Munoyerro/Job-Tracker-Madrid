@@ -8,7 +8,11 @@ from scripts.fuentes.apify import ApifyConfigurationError, ApifyRunError, ejecut
 from scripts.fuentes.contratos import ContextoFuente, ErrorAdaptadorFuente, Oferta
 from scripts.fuentes.diagnosticos import diagnosticar_excepcion
 from scripts.fuentes.infojobs import InfoJobsDataError, normalizar_ofertas_infojobs
-from scripts.perfil_busqueda import PerfilBusquedaError, cargar_perfil_busqueda
+from scripts.perfil_busqueda import (
+    PerfilBusquedaError,
+    cargar_perfil_busqueda,
+    perfil_con_limite_contexto,
+)
 
 
 class AdaptadorInfoJobs:
@@ -21,7 +25,7 @@ class AdaptadorInfoJobs:
             )
 
         try:
-            perfil = cargar_perfil_busqueda()
+            perfil = perfil_con_limite_contexto(cargar_perfil_busqueda(), contexto)
         except PerfilBusquedaError as error:
             raise ErrorAdaptadorFuente(
                 "No se pudo cargar el perfil de búsqueda.",

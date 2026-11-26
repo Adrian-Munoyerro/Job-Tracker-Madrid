@@ -168,6 +168,17 @@ class AdaptadorInfoJobsTests(unittest.TestCase):
             "run_id": "run-mock", "status": "SUCCEEDED", "records_count": 1
         })
 
+    def test_limite_explicito_del_contexto_llega_al_input_y_al_ejecutor(self) -> None:
+        ejecucion = {"run_id": "run-limit", "status": "SUCCEEDED", "records": []}
+        with (
+            patch("scripts.fuentes.adaptador_infojobs.ejecutar_actor_infojobs", return_value=ejecucion) as ejecutar,
+            patch("scripts.fuentes.adaptador_infojobs.cargar_perfil_busqueda", return_value=PERFIL_BUSQUEDA_PRUEBA),
+            patch("scripts.fuentes.adaptador_infojobs.normalizar_ofertas_infojobs", return_value=[]),
+        ):
+            AdaptadorInfoJobs().ejecutar(ContextoFuente(confirm_run=True, max_results_per_source=5))
+        self.assertEqual(ejecutar.call_args.args[0]["maxItems"], 5)
+        self.assertEqual(ejecutar.call_args.kwargs["max_items"], 5)
+
 
 class AdaptadorTecnoempleoTests(unittest.TestCase):
     @staticmethod
