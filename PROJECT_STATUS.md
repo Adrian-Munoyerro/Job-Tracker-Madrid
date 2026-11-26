@@ -1,6 +1,6 @@
 # Estado del proyecto — Job-Tracker-Madrid
 
-Actualizado el 25 de noviembre de 2026. Este documento refleja el código y las comprobaciones locales; no acredita disponibilidad externa ni el estado actual de la cuenta Apify.
+Actualizado el 26 de noviembre de 2026. Este documento registra la primera ejecución integral real comunicada y comprobada en la aplicación y la terminal; no acredita disponibilidad externa futura ni el estado actual de la cuenta Apify.
 
 ## Objetivo y entorno
 
@@ -16,7 +16,7 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/fuentes/tecnoempleo.py` y `scripts/fuentes/adaptador_tecnoempleo.py`: normalizan el esquema documentado de Tecnoempleo, validan campos y delegan la ejecución al cliente Apify.
 - `scripts/fuentes/configuracion_tecnoempleo.py`: carga configuración de búsqueda propia, con una plantilla pública y un override local ignorado por Git; limita `maxResults` a 10.
 - `scripts/perfil_busqueda.py`: carga y valida el perfil compartido desde `config/busqueda.json` o su plantilla, incluyendo ubicación, términos y límite por fuente (1–10).
-- `scripts/fuentes/linkedin.py`, `configuracion_linkedin.py` y `adaptador_linkedin.py`: ejecuta `curious_coder/linkedin-jobs-scraper`, adapta su input/output y conserva la procedencia. Extrae solo requisitos explícitos e inequívocos de experiencia mínima desde la descripción; no infiere modalidad.
+- `scripts/fuentes/linkedin.py`, `configuracion_linkedin.py` y `adaptador_linkedin.py`: normaliza el esquema y conserva la procedencia; el adaptador delega la ejecución en `scripts/fuentes/apify.py`, que invoca el ID interno `hKByXkMQaC5Qt9UMN` correspondiente al Store ID `curious_coder/linkedin-jobs-scraper`. Extrae solo requisitos explícitos e inequívocos de experiencia mínima desde la descripción; no infiere modalidad.
 - `scripts/fuentes/apify.py`: crea cliente, comprueba InfoJobs y ejecuta los Actors permitidos con límites y errores sanitizados.
 - `scripts/fuentes/contratos.py`: define el contrato de adaptador, contexto y resultados por fuente.
 - `scripts/fuentes/registro.py`: registra InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs con descripción y políticas de confirmación/coste; admite hasta cinco conectores externos más JSON local, que no consume cupo externo.
@@ -119,6 +119,17 @@ La última ejecución real de LinkedIn comunicada fue satisfactoria: obtuvo y no
 
 InfoJobs documenta una sola `query` y no documenta OR; el adaptador usa el primer término del perfil en una ejecución. Tecnoempleo documenta `startUrls` como varias tareas de búsqueda dentro del mismo run, fusionadas y deduplicadas; se forman URL con `te` y `prov` desde las cinco frases y se aplica un `maxResults` total. LinkedIn usa el primer término con el Actor `curious_coder/linkedin-jobs-scraper`; no admite los filtros de título anteriores. Ninguna fuente se ejecuta por cada palabra clave. Todos los Actors requieren selección y confirmación explícitas. Una ejecución real satisfactoria de LinkedIn ha sido comunicada, aunque el estado actual de permisos debe verificarse por separado.
 
+## Primera ejecución integral real — 26 de noviembre de 2026
+
+Se ejecutaron secuencialmente LinkedIn y Spain Jobs, con `max_results_per_source = 1`. No se aumentó el límite ni se cambiaron los permisos del token.
+
+- **LinkedIn:** estado `SUCCEEDED`; Run ID `s38wKuQWj8r1E3fUZ`; una oferta obtenida. La búsqueda fue «soporte N1», Madrid, con ventana de publicación de siete días. El Actor informó de 59 resultados duplicados o por encima del límite.
+- **Spain Jobs:** estado `SUCCEEDED`; Run ID `h525O2aozO7q4UudA`; una oferta guardada. La búsqueda fue «soporte N1», Madrid, con ventana de publicación de siete días. Se consultaron Infoempleo, Empléate, Trabajos.com y Ticjob. Empléate recopiló tres publicaciones y el Actor guardó una por el máximo configurado; los otros tres portales devolvieron cero publicaciones.
+
+La interfaz NiceGUI reflejó los resultados. Se revisaron visualmente el Historial y la página Ofertas. Las cuatro ofertas anteriores se conservaron y la hoja `Ofertas detectadas` del libro de trabajo quedó con seis ofertas. La sincronización Excel finalizó correctamente y se verificaron las hojas `Resumen`, `Candidaturas`, `Ofertas detectadas`, `Contactos` y `Guía rápida`; la plantilla original no se modificó. La revisión responsive en escritorio, tablet y móvil fue satisfactoria.
+
+Esta ejecución valida el recorrido integrado de esas dos fuentes, persistencia, interfaz y sincronización Excel con el límite actual. No acredita el comportamiento de las otras fuentes ni garantiza disponibilidad futura de los Actors.
+
 ## Pruebas y estado Git
 
 Ejecutar desde PowerShell:
@@ -127,19 +138,19 @@ Ejecutar desde PowerShell:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Tras la corrección de intenciones explícitas NiceGUI-Excel se ejecutó la suite completa: 422 pruebas aprobadas, sin fallos. La validación usó datos ficticios y libros temporales; no se abrió el libro personal ni se ejecutaron Actors.
+Tras la integración NiceGUI-Excel, la última suite completa comunicada fue de 438 pruebas aprobadas, sin fallos. Esa suite utilizó mocks, datos ficticios y libros temporales; no ejecutó Actors.
 
-Último commit anterior a esta integración: `97c99ab feat: improve offer deduplication and Spain Jobs integration`. Los cambios actuales de sincronización y documentación están pendientes en el árbol de trabajo; no se ha creado ningún commit.
+Último commit: `df92fac feat: complete NiceGUI and Excel job tracking integration`. La documentación de esta primera ejecución integral es un cambio posterior y queda pendiente de commit.
 
 ## Pendiente
 
-1. Revisar ejecuciones adicionales de las fuentes externas y sus resultados; LinkedIn y Spain Jobs cuentan con una ejecución real satisfactoria comunicada.
-2. Probar deduplicación entre ejecuciones y fuentes con almacenamiento temporal.
-3. Configurar las rutas desde NiceGUI y validar posteriormente con una copia de trabajo indicada por el usuario; esta integración se probó solo con libros ficticios y temporales.
-4. Verificar en Apify Console los permisos que necesite cada Actor antes de ejecutarlo; el proyecto no consulta ni cambia permisos automáticamente.
-5. Validar la relevancia de la consulta inicial de Tecnoempleo con una ejecución aprobada, porque su semántica aún no se verificó en vivo.
-6. Probar visualmente el Explorador, la configuración Excel, la ficha de oferta y el historial en navegador local.
-7. Completar documentación de instalación y preparar publicación segura en GitHub.
+1. Validar la deduplicación entre ejecuciones consecutivas antes de aumentar el máximo de resultados.
+2. Preparar un lanzador independiente de VS Code para NiceGUI.
+3. Valorar el arranque automático de la interfaz mediante el Programador de tareas de Windows.
+4. Revisar seguridad, documentación y preparación para publicar el proyecto en GitHub.
+5. Aumentar el límite por fuente únicamente después de validar la deduplicación y con autorización expresa.
+6. Verificar en Apify Console los permisos necesarios para las fuentes que aún no se hayan validado; el proyecto no consulta ni cambia permisos automáticamente.
+7. Validar la relevancia de la consulta inicial de Tecnoempleo con una ejecución aprobada, porque su semántica aún no se ha comprobado en vivo.
 
 ## Instrucciones para nuevas conversaciones
 
