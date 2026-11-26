@@ -12,7 +12,7 @@ def main() -> None:
         host=APP_HOST,
         port=APP_PORT,
         reload=False,
-        show=False,
+        show=True,
         title=APP_TITLE,
         dark=True,
     )

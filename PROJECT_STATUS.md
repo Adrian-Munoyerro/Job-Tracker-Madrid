@@ -4,9 +4,9 @@ Actualizado el 26 de noviembre de 2026. Este documento registra la primera ejecu
 
 ## Objetivo y entorno
 
-Herramienta Python modular para detectar, normalizar, filtrar, deduplicar y organizar ofertas de empleo, manteniendo separadas las ofertas detectadas y las candidaturas enviadas. Entorno local: Windows, VS Code, Python 3.14 y `.venv/`.
+Herramienta Python modular para detectar, normalizar, filtrar, deduplicar y organizar ofertas de empleo, manteniendo separadas las ofertas detectadas y las candidaturas enviadas. Entorno: Windows 10/11, Linux o macOS, Python 3.14 y `.venv/`.
 
-Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openpyxl==3.1.5`. La exportación Excel ya se puede solicitar desde el flujo principal.
+Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4`, `keyring==25.7.0` y `openpyxl==3.1.5`. La exportación Excel ya se puede solicitar desde el flujo principal.
 
 ## Arquitectura y funciones implementadas
 
@@ -18,6 +18,8 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4` y `openp
 - `scripts/perfil_busqueda.py`: carga y valida el perfil compartido desde `config/busqueda.json` o su plantilla, incluyendo ubicación, términos y límite por fuente (1–10).
 - `scripts/fuentes/linkedin.py`, `configuracion_linkedin.py` y `adaptador_linkedin.py`: normaliza el esquema y conserva la procedencia; el adaptador delega la ejecución en `scripts/fuentes/apify.py`, que invoca el ID interno `hKByXkMQaC5Qt9UMN` correspondiente al Store ID `curious_coder/linkedin-jobs-scraper`. Extrae solo requisitos explícitos e inequívocos de experiencia mínima desde la descripción; no infiere modalidad.
 - `scripts/fuentes/apify.py`: crea cliente, comprueba InfoJobs y ejecuta los Actors permitidos con límites y errores sanitizados.
+- `scripts/credenciales_apify.py`: resuelve `APIFY_TOKEN` con precedencia variable de entorno, almacén nativo del sistema y `.env` heredado; solo acepta backends Windows Credential Manager, macOS Keychain, Linux Secret Service o KWallet. La UI recibe estado/origen sin el token. Si el backend nativo falta o falla, no se guarda en texto plano.
+- `Iniciar_Job_Tracker.bat`, `iniciar_job_tracker.sh` y `Iniciar_Job_Tracker.command`: lanzadores locales que detectan su raíz, requieren Python 3.14, crean `.venv` cuando falta y verifican la huella/versiones de `requirements.txt` para instalar solo cuando sea necesario. Inician la app sin búsquedas automáticas.
 - `scripts/fuentes/contratos.py`: define el contrato de adaptador, contexto y resultados por fuente.
 - `scripts/fuentes/registro.py`: registra InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs con descripción y políticas de confirmación/coste; admite hasta cinco conectores externos más JSON local, que no consume cupo externo.
 - `scripts/fuentes/entrada_json.py` y `scripts/fuentes/adaptador_infojobs.py`: adaptadores finos que reutilizan importador, ejecutor y normalizador.

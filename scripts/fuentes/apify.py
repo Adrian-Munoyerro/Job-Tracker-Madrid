@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import os
 from decimal import Decimal
-from pathlib import Path
 from datetime import timedelta
 from typing import Any
 
 from apify_client import ApifyClient
 from apify_client.errors import ApifyApiError, ForbiddenError, NotFoundError, UnauthorizedError
-from dotenv import load_dotenv
+from scripts.credenciales_apify import CredencialesApifyError, obtener_token_apify
 
 from scripts.fuentes.configuracion_tecnoempleo import MAX_RESULTADOS_TECNOEMPLEO
 from scripts.fuentes.diagnosticos import (
@@ -31,7 +29,6 @@ INDEED_ACTOR_STORE_ID = "kaix/indeed-scraper"
 SPAIN_JOBS_ACTOR_ID = "pkRL2Qjbb12CMnyBX"
 SPAIN_JOBS_ACTOR_STORE_ID = "bibian/spain-jobs-scraper"
 SPAIN_JOBS_MAX_TOTAL_CHARGE_USD = Decimal("0.03")
-_RAIZ_PROYECTO = Path(__file__).resolve().parents[2]
 
 
 class ApifyConfigurationError(ValueError):
@@ -81,20 +78,15 @@ class ApifyInputError(ValueError):
 
 
 def crear_cliente_apify() -> ApifyClient:
-    """Carga ``.env`` desde la raíz y crea un cliente sin hacer peticiones.
+    """Resuelve la credencial local y crea un cliente sin hacer peticiones.
 
     La biblioteca oficial solo se instancia aquí; las llamadas a la API o la
     ejecución de Actors corresponden a otra capa de la aplicación.
     """
-    ruta_env = _RAIZ_PROYECTO / ".env"
-    load_dotenv(dotenv_path=ruta_env)
-
-    token = os.getenv("APIFY_TOKEN")
-    if token is None or not token.strip():
-        raise ApifyConfigurationError(
-            "Falta APIFY_TOKEN. Configúralo en el archivo .env de la raíz del proyecto."
-        )
-
+    try:
+        token = obtener_token_apify()
+    except CredencialesApifyError as error:
+        raise ApifyConfigurationError(str(error)) from None
     return ApifyClient(token=token.strip())
 
 

@@ -23,6 +23,12 @@ from scripts.configuracion_excel import (
     cargar_configuracion_excel,
     guardar_configuracion_excel,
 )
+from scripts.credenciales_apify import (
+    CredencialesApifyError,
+    eliminar_token_apify,
+    guardar_token_apify,
+    obtener_estado_credencial_apify,
+)
 from scripts.filtrar_ofertas import filtrar_ofertas
 from scripts.fuentes.registro import REGISTRO_FUENTES, DefinicionFuente
 from scripts.fuentes.diagnosticos import DiagnosticoTecnicoFuente, formatear_diagnostico_fuente
@@ -262,6 +268,8 @@ body { font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif; 
 .page-fuentes .sources-excel-head { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:10px; }
 .page-fuentes .sources-excel-state { display:inline-flex; border:1px solid rgba(156,180,214,.18); border-radius:999px; padding:5px 9px; color:#becada; background:rgba(156,180,214,.05); font-size:10px; }
 .page-fuentes .sources-excel-state-configured { border-color:rgba(72,203,216,.24); color:#8de3e8; background:rgba(56,217,230,.055); }
+.page-fuentes .sources-credential-state { display:inline-flex; border:1px solid rgba(156,180,214,.18); border-radius:999px; padding:5px 9px; color:#becada; background:rgba(156,180,214,.05); font-size:10px; }
+.page-fuentes .sources-credential-state-configured { border-color:rgba(72,203,216,.24); color:#8de3e8; background:rgba(56,217,230,.055); }
 .page-fuentes .sources-excel-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:13px; margin-top:15px; }
 .page-fuentes .sources-excel-field { min-width:0; }
 .page-fuentes .sources-excel-field-help { color:#9fb0c6; font-size:10px; line-height:1.45; margin-top:6px; }
@@ -679,6 +687,96 @@ def _render_fuentes() -> None:
 
     checkboxes: dict[str, Any] = {}
     estados: dict[str, Any] = {}
+
+    with ui.element("section").classes("panel w-full sources-excel-panel"):
+        with ui.row().classes("sources-excel-head w-full items-start justify-between flex-wrap gap-3"):
+            with ui.column().classes("gap-0"):
+                ui.label("Credencial de Apify").classes("sources-excel-title")
+                ui.label(
+                    "Se guarda en el almacén seguro del sistema y nunca vuelve a mostrarse."
+                ).classes("sources-excel-help")
+            try:
+                estado_credencial = obtener_estado_credencial_apify()
+                if estado_credencial.origen == "environment":
+                    texto_credencial = "Credencial disponible · variable de entorno"
+                elif estado_credencial.origen == "keyring":
+                    texto_credencial = "Credencial disponible · almacén del sistema"
+                elif estado_credencial.origen == "dotenv":
+                    texto_credencial = "Credencial heredada disponible · .env"
+                else:
+                    texto_credencial = "Sin credencial configurada"
+                if not estado_credencial.almacen_seguro_disponible:
+                    texto_credencial += " · almacén seguro no disponible"
+            except CredencialesApifyError:
+                estado_credencial = None
+                texto_credencial = "No se pudo consultar el estado del almacén seguro."
+            etiqueta_credencial = ui.label(texto_credencial).classes(
+                "sources-credential-state sources-credential-state-configured"
+                if estado_credencial is not None and estado_credencial.configurada
+                else "sources-credential-state"
+            )
+        token_input = ui.input("Token de Apify").props(
+            "type=password autocomplete=new-password spellcheck=false"
+        ).classes("w-full mt-3")
+        ui.label(
+            "La variable APIFY_TOKEN tiene prioridad, seguida del almacén del sistema y del .env heredado. "
+            "Guardar aquí reemplaza solo la entrada del almacén; eliminarla no borra variables externas ni .env."
+        ).classes("sources-excel-field-help mt-2")
+
+        async def refrescar_estado_credencial() -> None:
+            try:
+                nuevo_estado = await run.io_bound(obtener_estado_credencial_apify)
+                if nuevo_estado.origen == "environment":
+                    texto = "Credencial disponible · variable de entorno"
+                elif nuevo_estado.origen == "keyring":
+                    texto = "Credencial disponible · almacén del sistema"
+                elif nuevo_estado.origen == "dotenv":
+                    texto = "Credencial heredada disponible · .env"
+                else:
+                    texto = "Sin credencial configurada"
+                if not nuevo_estado.almacen_seguro_disponible:
+                    texto += " · almacén seguro no disponible"
+                etiqueta_credencial.set_text(texto)
+                etiqueta_credencial.classes(
+                    add="sources-credential-state-configured" if nuevo_estado.configurada else "",
+                    remove="" if nuevo_estado.configurada else "sources-credential-state-configured",
+                )
+            except CredencialesApifyError:
+                etiqueta_credencial.set_text(
+                    "No se pudo consultar el estado del almacén seguro."
+                )
+                etiqueta_credencial.classes(
+                    remove="sources-credential-state-configured"
+                )
+
+        async def guardar_credencial() -> None:
+            token = token_input.value or ""
+            token_input.set_value("")
+            try:
+                await run.io_bound(guardar_token_apify, token)
+                await refrescar_estado_credencial()
+                ui.notify("Credencial guardada en el almacén seguro del sistema.", type="positive")
+            except CredencialesApifyError as error:
+                ui.notify(str(error), type="negative")
+
+        async def borrar_credencial() -> None:
+            try:
+                await run.io_bound(eliminar_token_apify)
+                await refrescar_estado_credencial()
+                ui.notify(
+                    "Entrada eliminada del almacén seguro. Variables de entorno y .env no se modificaron.",
+                    type="positive",
+                )
+            except CredencialesApifyError as error:
+                ui.notify(str(error), type="negative")
+
+        with ui.row().classes("sources-excel-actions flex-wrap gap-2"):
+            ui.button("Guardar / sustituir token", on_click=guardar_credencial).props(
+                "outline no-caps"
+            )
+            ui.button("Eliminar del almacén", on_click=borrar_credencial).props(
+                "flat no-caps"
+            )
 
     with ui.element("section").classes("panel w-full sources-profile-panel"):
         with ui.column().classes("gap-0"):

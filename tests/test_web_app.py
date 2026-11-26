@@ -68,6 +68,10 @@ class ComponenteUiFalso:
         self.text = texto
         return self
 
+    def set_value(self, value):
+        self.value = value
+        return self
+
     def set_visibility(self, visible):
         self.visible = visible
 
@@ -192,6 +196,19 @@ def pagina_fuentes_falsa(*, rutas_excel=None, respuesta_busqueda=None):
             patch.object(web_app, "ejecutar_busqueda_desde_ui", new_callable=AsyncMock, return_value=respuesta)
         )
         stack.enter_context(patch.object(web_app, "_notificar_resultado_busqueda"))
+        stack.enter_context(patch.object(
+            web_app, "obtener_estado_credencial_apify",
+            return_value=SimpleNamespace(
+                configurada=False, origen=None, almacen_seguro_disponible=True
+            ),
+        ))
+        guardar_token = stack.enter_context(patch.object(web_app, "guardar_token_apify"))
+        eliminar_token = stack.enter_context(patch.object(web_app, "eliminar_token_apify"))
+
+        async def io_bound_simulado(funcion, *args):
+            return funcion(*args)
+
+        stack.enter_context(patch.object(web_app.run, "io_bound", side_effect=io_bound_simulado))
         web_app._render_fuentes()
         botones = {boton.text: boton for boton in controles["botones"]}
         entradas = {entrada.text: entrada for entrada in controles["inputs"]}
@@ -213,6 +230,7 @@ def pagina_fuentes_falsa(*, rutas_excel=None, respuesta_busqueda=None):
             "inputs_por_texto": entradas, "checkboxes_por_id": checkboxes,
             "estados_seleccion": estados, "estado_general": estado_general,
             "resumen": resumen, "guardar_excel": guardar_excel, "ejecutar": ejecutar,
+            "guardar_token": guardar_token, "eliminar_token": eliminar_token,
         }
 
 
@@ -659,6 +677,22 @@ class WebDataTests(unittest.TestCase):
 
 
 class WebSourcesUITests(unittest.IsolatedAsyncioTestCase):
+    async def test_credencial_se_guarda_y_el_campo_se_limpia_sin_mostrar_el_token(self):
+        token = "token-ficticio-que-no-se-muestra"
+        with pagina_fuentes_falsa() as controles:
+            entrada = controles["inputs_por_texto"]["Token de Apify"]
+            entrada.value = token
+            await controles["botones_por_texto"]["Guardar / sustituir token"].callback_click()
+
+            controles["guardar_token"].assert_called_once_with(token)
+            self.assertEqual(entrada.value, "")
+            self.assertFalse(any(token in etiqueta.text for etiqueta in controles["labels"]))
+
+    async def test_accion_elimina_credencial_del_almacen_sin_exponerla(self):
+        with pagina_fuentes_falsa() as controles:
+            await controles["botones_por_texto"]["Eliminar del almacén"].callback_click()
+            controles["eliminar_token"].assert_called_once_with()
+
     def test_fuentes_distingue_json_externos_y_refleja_seleccion_y_deseleccion(self):
         with pagina_fuentes_falsa() as controles:
             ids = web_app.REGISTRO_FUENTES.ids

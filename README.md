@@ -56,8 +56,13 @@ y notas personales por separado. La aplicación escucha en `127.0.0.1:8080` sin 
 
 ## Instalación
 
-Requisitos: Windows, Python 3.14 y PowerShell. Desde la raíz del repositorio, crea el entorno virtual
-e instala las dependencias fijadas en `requirements.txt`:
+Requisitos: Python 3.14. Los lanzadores crean `.venv` e instalan o actualizan dependencias cuando
+el entorno no existe, cambian las versiones fijadas en `requirements.txt` o falta algún paquete.
+Guardan una huella local dentro de `.venv` para omitir esa comprobación de instalación en los
+arranques posteriores. La primera instalación requiere conexión a los índices de paquetes Python.
+
+En Windows 10/11, ejecuta `Iniciar_Job_Tracker.bat` mediante doble clic. También puedes preparar
+el entorno manualmente desde PowerShell:
 
 ```powershell
 py -3.14 -m venv .venv
@@ -66,8 +71,35 @@ py -3.14 -m venv .venv
 
 Las plantillas `config/config.example.json`, `config/busqueda.example.json` y las plantillas por
 fuente se usan automáticamente cuando no existen sus overrides locales. Para ejecutar fuentes de
-Apify, crea `.env` a partir de `.env.example` y configura allí `APIFY_TOKEN` sin compartirlo. `.env`
-y las configuraciones locales están excluidos de Git. JSON local no necesita token.
+Apify, introduce el token en **Fuentes → Credencial de Apify**. La aplicación lo guarda en el
+almacén seguro nativo del sistema; después de guardarlo, el campo se limpia y la interfaz solo
+muestra si existe una credencial y su origen. No se escribe automáticamente el token en archivos.
+Las instalaciones existentes siguen admitiendo `APIFY_TOKEN` del entorno y el `.env` legado,
+ambos excluidos de Git. JSON local no necesita token.
+
+En Linux, instala Python 3.14 y el módulo `venv` de la distribución (en algunas distribuciones
+se instala por separado como `python3.14-venv`), marca el lanzador como ejecutable una vez y
+ejecútalo desde la terminal:
+
+```bash
+chmod +x iniciar_job_tracker.sh
+./iniciar_job_tracker.sh
+```
+
+En macOS, instala Python 3.14, marca el comando como ejecutable una vez y ábrelo desde Finder o
+Terminal:
+
+```bash
+chmod +x Iniciar_Job_Tracker.command
+./Iniciar_Job_Tracker.command
+```
+
+Los lanzadores mantienen la salida visible; `Ctrl+C` detiene la aplicación. NiceGUI abre el
+navegador cuando el servidor local está preparado y escucha solo en `127.0.0.1:8080`. El entorno
+debe poder crear venvs e instalar los paquetes fijados. Linux necesita además un almacén de
+credenciales compatible (Secret Service o KWallet) para guardar un token desde la UI; esos
+servicios y dependencias del sistema pueden requerir instalación/configuración propia. En Windows
+y macOS se usan los almacenes nativos del sistema.
 
 Para iniciar la CLI con la entrada JSON de ejemplo o la interfaz local:
 
@@ -283,7 +315,14 @@ automáticamente como estados de candidatura. Las notas históricas también se 
 
 ## Privacidad y seguridad
 
-- Las credenciales se almacenarán localmente mediante variables de entorno.
+- Las credenciales nuevas se almacenan localmente mediante el almacén nativo del sistema: Windows
+  Credential Manager, macOS Keychain o, en Linux, Secret Service/KWallet.
+- Precedencia de autenticación: variable de entorno `APIFY_TOKEN`, almacén seguro del sistema y,
+  por último, valor heredado en `.env`. La UI puede gestionar solo la entrada del almacén seguro;
+  no elimina variables de entorno ni modifica `.env`.
+- Si no hay un backend nativo seguro, la aplicación rechaza guardar el token en keyring y no usa
+  almacenamiento de texto plano como alternativa. En Linux puede ser necesario instalar/configurar
+  Secret Service o KWallet en el escritorio; entornos headless pueden no tener un almacén disponible.
 - Los datos personales y candidaturas reales no se publicarán.
 - Las fuentes de información deberán respetar sus condiciones de uso.
 - El proyecto no realizará solicitudes de empleo automáticamente.
