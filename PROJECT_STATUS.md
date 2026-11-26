@@ -140,19 +140,27 @@ Ejecutar desde PowerShell:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Tras la integración NiceGUI-Excel, la última suite completa comunicada fue de 438 pruebas aprobadas, sin fallos. Esa suite utilizó mocks, datos ficticios y libros temporales; no ejecutó Actors.
+La última suite completa registrada fue de **452 pruebas aprobadas**, sin fallos. No se ejecuta de nuevo como parte de esta actualización documental.
 
-Último commit: `df92fac feat: complete NiceGUI and Excel job tracking integration`. La documentación de esta primera ejecución integral es un cambio posterior y queda pendiente de commit.
+Commits recientes verificados:
+
+- `4c02410 docs: add project README and application screenshots`
+- `9d72077 feat: add secure Apify credentials and cross-platform launchers`
+
+El commit `9d72077` incorporó la gestión segura de credenciales Apify y los lanzadores de Windows, Linux y macOS. Los lanzadores Unix están incluidos, pero no se afirma que se hayan ejecutado realmente en Linux o macOS. El commit `4c02410` incorporó el README y las cuatro capturas de la aplicación.
+
+Se realizó una auditoría de seguridad previa a publicación en modo de solo lectura. En los archivos versionados revisados no se detectaron credenciales de alta confianza ni archivos locales de ofertas, decisiones, configuraciones privadas, backups o libros de trabajo. `.env` no se leyó y no está versionado. La auditoría no acredita disponibilidad actual de servicios externos.
+
+En la revisión previa a esta actualización, el repositorio local estaba limpio. La publicación en GitHub sigue pendiente de configurar el remoto; no hay un `origin/main` local con el que comparar la rama `main`.
 
 ## Pendiente
 
 1. Validar la deduplicación entre ejecuciones consecutivas antes de aumentar el máximo de resultados.
-2. Preparar un lanzador independiente de VS Code para NiceGUI.
-3. Valorar el arranque automático de la interfaz mediante el Programador de tareas de Windows.
-4. Revisar seguridad, documentación y preparación para publicar el proyecto en GitHub.
-5. Aumentar el límite por fuente únicamente después de validar la deduplicación y con autorización expresa.
-6. Verificar en Apify Console los permisos necesarios para las fuentes que aún no se hayan validado; el proyecto no consulta ni cambia permisos automáticamente.
-7. Validar la relevancia de la consulta inicial de Tecnoempleo con una ejecución aprobada, porque su semántica aún no se ha comprobado en vivo.
+2. Valorar el arranque automático de la interfaz mediante el Programador de tareas de Windows.
+3. Configurar el remoto de GitHub y revisar sus ajustes antes de publicar.
+4. Aumentar el límite por fuente únicamente después de validar la deduplicación y con autorización expresa.
+5. Verificar en Apify Console los permisos necesarios para las fuentes que aún no se hayan validado; el proyecto no consulta ni cambia permisos automáticamente.
+6. Validar la relevancia de la consulta inicial de Tecnoempleo con una ejecución aprobada, porque su semántica aún no se ha comprobado en vivo.
 
 ## Instrucciones para nuevas conversaciones
 
