@@ -15,10 +15,11 @@ Dependencias principales: `apify-client==3.5.1`, `python-dotenv==1.2.4`, `keyrin
 - `scripts/fuentes/infojobs.py`: normaliza resultados InfoJobs y añade procedencia.
 - `scripts/fuentes/tecnoempleo.py` y `scripts/fuentes/adaptador_tecnoempleo.py`: normalizan el esquema documentado de Tecnoempleo, validan campos y delegan la ejecución al cliente Apify.
 - `scripts/fuentes/configuracion_tecnoempleo.py`: carga configuración de búsqueda propia, con una plantilla pública y un override local ignorado por Git; limita `maxResults` a 10.
-- `scripts/perfil_busqueda.py`: carga y valida el perfil compartido desde `config/busqueda.json` o su plantilla, incluyendo ubicación, términos y límite por fuente (1–10).
+- `scripts/perfil_busqueda.py`: carga y valida el perfil compartido desde `config/busqueda.json` o su plantilla. El valor predeterminado es 5 resultados por fuente y admite límites de 1 a 10.
 - `scripts/fuentes/linkedin.py`, `configuracion_linkedin.py` y `adaptador_linkedin.py`: normaliza el esquema y conserva la procedencia; el adaptador delega la ejecución en `scripts/fuentes/apify.py`, que invoca el ID interno `hKByXkMQaC5Qt9UMN` correspondiente al Store ID `curious_coder/linkedin-jobs-scraper`. Extrae solo requisitos explícitos e inequívocos de experiencia mínima desde la descripción; no infiere modalidad.
 - `scripts/fuentes/apify.py`: crea cliente, comprueba InfoJobs y ejecuta los Actors permitidos con límites y errores sanitizados.
 - `scripts/credenciales_apify.py`: resuelve `APIFY_TOKEN` con precedencia variable de entorno, almacén nativo del sistema y `.env` heredado; solo acepta backends Windows Credential Manager, macOS Keychain, Linux Secret Service o KWallet. La UI recibe estado/origen sin el token. Si el backend nativo falta o falla, no se guarda en texto plano.
+- `README.md` documenta cómo crear un token personal en Apify y guardarlo desde Fuentes, sin depender de Codex u otra IA. `LICENSE` incorpora la licencia MIT, con copyright de 2026.
 - `Iniciar_Job_Tracker.bat`, `iniciar_job_tracker.sh` y `Iniciar_Job_Tracker.command`: lanzadores locales que detectan su raíz, requieren Python 3.14, crean `.venv` cuando falta y verifican la huella/versiones de `requirements.txt` para instalar solo cuando sea necesario. Inician la app sin búsquedas automáticas.
 - `scripts/fuentes/contratos.py`: define el contrato de adaptador, contexto y resultados por fuente.
 - `scripts/fuentes/registro.py`: registra InfoJobs, Tecnoempleo, LinkedIn, Indeed y Spain Jobs con descripción y políticas de confirmación/coste; admite hasta cinco conectores externos más JSON local, que no consume cupo externo.
@@ -92,7 +93,7 @@ Excel se activa solo al proporcionar juntas las rutas del libro original y del a
 
 Los argumentos se pueden combinar con `--source apify-infojobs --confirm-run`. El original no se modifica; una salida existente recibe backup antes de actualizarse. La integración se probó con libros ficticios temporales, no con el Excel personal.
 
-Los Actors requieren confirmación explícita. El comando legado independiente de InfoJobs conserva su límite de cinco; el perfil común limita el pipeline a diez resultados por fuente:
+Los Actors requieren confirmación explícita. El comando legado independiente de InfoJobs conserva su límite de cinco; el perfil común usa 5 resultados predeterminados por fuente y permite configurar entre 1 y 10:
 
 ```powershell
 .\.venv\Scripts\python.exe -m scripts.main --source apify-infojobs --confirm-run
@@ -115,7 +116,7 @@ Los cinco ejecutores Apify separan `ACTOR_ID` interno (usado en `client.actor(..
 
 Tecnoempleo usa `blackfalcondata/tecnoempleo-scraper`, con cobro por ejecución y resultado. El normalizador conserva el esquema estructurado de salario; `descriptionText`/`description` se expone como `requirements` y las tecnologías se copian solo del array estructurado. La búsqueda inicial apunta a Madrid y soporte IT/sistemas con un máximo de diez resultados. No se documenta aquí una ejecución real satisfactoria de Tecnoempleo; el estado de permisos debe comprobarse en Apify Console y no se infiere del código.
 
-Perfil común: `config/busqueda.json` (ignorado por Git), con plantilla `config/busqueda.example.json`. Incluye ubicación, palabras clave y límite total por fuente de 1–10. LinkedIn está registrado con ID `linkedin` y usa `curious_coder/linkedin-jobs-scraper` (ID interno `hKByXkMQaC5Qt9UMN`). Envía el primer término como `keywords`, traduce `datePosted` a `past24Hours`, `pastWeek` o `pastMonth`, y envía `limitPerSource` igual a `max_items`; AI search está habilitado por defecto y `under10Applicants` es opcional. Los términos posteriores ya no se aplican como filtros independientes de título; `titleInclude`, `titleExclude` y `easyApply` no se envían. El normalizador adapta `link`, `postedAt`, `descriptionText`, `employmentType`, `salaryInfo` y `applicantsCount` al contrato común. El límite local documentado es una oferta. La configuración específica está en `config/linkedin.example.json`, y el override `config/linkedin.json` también se ignora.
+Perfil común: `config/busqueda.json` (ignorado por Git), con plantilla `config/busqueda.example.json`. Incluye ubicación, palabras clave y límite por fuente predeterminado en 5, configurable entre 1 y 10. Con cinco fuentes externas seleccionadas, el máximo teórico es 25 con el valor predeterminado y 50 con el límite superior; no son resultados garantizados y el mayor volumen puede incrementar el consumo de Apify. LinkedIn está registrado con ID `linkedin` y usa `curious_coder/linkedin-jobs-scraper` (ID interno `hKByXkMQaC5Qt9UMN`). Envía el primer término como `keywords`, traduce `datePosted` a `past24Hours`, `pastWeek` o `pastMonth`, y envía `limitPerSource` igual a `max_items`; AI search está habilitado por defecto y `under10Applicants` es opcional. Los términos posteriores ya no se aplican como filtros independientes de título; `titleInclude`, `titleExclude` y `easyApply` no se envían. El normalizador adapta `link`, `postedAt`, `descriptionText`, `employmentType`, `salaryInfo` y `applicantsCount` al contrato común. La ejecución histórica documentada obtuvo una oferta con un límite de 1. La configuración específica está en `config/linkedin.example.json`, y el override `config/linkedin.json` también se ignora.
 
 La última ejecución real de LinkedIn comunicada fue satisfactoria: obtuvo y normalizó una oferta, importó una oferta nueva y registró cuatro peticiones con cero fallidas. Esa ejecución transmitió `maxTotalChargeUsd=0.003` como tope máximo de gasto. El tope no demuestra que se cobrara ese importe ni cuál fue el cargo real. Esta evidencia corresponde a esa ejecución; no acredita el estado actual de permisos ni el comportamiento de todos los resultados futuros.
 
@@ -140,7 +141,7 @@ Ejecutar desde PowerShell:
 .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-La última suite completa registrada fue de **452 pruebas aprobadas**, sin fallos. No se ejecuta de nuevo como parte de esta actualización documental.
+La suite completa ejecutada para esta actualización obtuvo **453 pruebas aprobadas y ninguna fallida**. Incluye los tests del perfil con valor predeterminado y límites actualizados; no ejecutó Actors ni llamadas a Apify.
 
 Commits recientes verificados:
 
@@ -151,16 +152,15 @@ El commit `9d72077` incorporó la gestión segura de credenciales Apify y los la
 
 Se realizó una auditoría de seguridad previa a publicación en modo de solo lectura. En los archivos versionados revisados no se detectaron credenciales de alta confianza ni archivos locales de ofertas, decisiones, configuraciones privadas, backups o libros de trabajo. `.env` no se leyó y no está versionado. La auditoría no acredita disponibilidad actual de servicios externos.
 
-En la revisión previa a esta actualización, el repositorio local estaba limpio. La publicación en GitHub sigue pendiente de configurar el remoto; no hay un `origin/main` local con el que comparar la rama `main`.
+En la revisión previa a esta actualización, el repositorio local estaba limpio. La rama `main` sigue el remoto configurado `origin/main`; la publicación de cambios locales se realiza mediante `push` después de las verificaciones autorizadas.
 
 ## Pendiente
 
 1. Validar la deduplicación entre ejecuciones consecutivas antes de aumentar el máximo de resultados.
 2. Valorar el arranque automático de la interfaz mediante el Programador de tareas de Windows.
-3. Configurar el remoto de GitHub y revisar sus ajustes antes de publicar.
-4. Aumentar el límite por fuente únicamente después de validar la deduplicación y con autorización expresa.
-5. Verificar en Apify Console los permisos necesarios para las fuentes que aún no se hayan validado; el proyecto no consulta ni cambia permisos automáticamente.
-6. Validar la relevancia de la consulta inicial de Tecnoempleo con una ejecución aprobada, porque su semántica aún no se ha comprobado en vivo.
+3. Aumentar el límite por fuente únicamente después de validar la deduplicación y con autorización expresa.
+4. Verificar en Apify Console los permisos necesarios para las fuentes que aún no se hayan validado; el proyecto no consulta ni cambia permisos automáticamente.
+5. Validar la relevancia de la consulta inicial de Tecnoempleo con una ejecución aprobada, porque su semántica aún no se ha comprobado en vivo.
 
 ## Instrucciones para nuevas conversaciones
 
@@ -168,13 +168,13 @@ Leer primero `AGENTS.md` y este archivo; revisar `git status` y `git log`, verif
 
 ## Indeed (incorporación actual)
 
-Indeed quedó registrado como cuarto conector externo, antes de incorporar Spain Jobs; JSON no consume plaza externa. Los módulos `adaptador_indeed.py`, `indeed.py` y `configuracion_indeed.py` cargan el perfil común y una plantilla independiente `config/indeed.example.json`. El archivo local opcional `config/indeed.json` está excluido de Git. El adaptador compone una sola consulta avanzada OR de títulos, limita el run y el dataset al máximo del perfil (hasta diez), requiere `--confirm-run`, delega ejecución/errores al cliente Apify compartido y normaliza con validación del contrato común. El registro dinámico hace que CLI y NiceGUI descubran Indeed sin ramas específicas de interfaz.
+Indeed quedó registrado como cuarto conector externo, antes de incorporar Spain Jobs; JSON no consume plaza externa. Los módulos `adaptador_indeed.py`, `indeed.py` y `configuracion_indeed.py` cargan el perfil común y una plantilla independiente `config/indeed.example.json`. El archivo local opcional `config/indeed.json` está excluido de Git. El adaptador compone una sola consulta avanzada OR de títulos, limita el run y el dataset al límite común (predeterminado 5, máximo 10), requiere `--confirm-run`, delega ejecución/errores al cliente Apify compartido y normaliza con validación del contrato común. El registro dinámico hace que CLI y NiceGUI descubran Indeed sin ramas específicas de interfaz.
 
 El Actor configurado es `kaix/indeed-scraper`. La documentación del proveedor publica precio por resultado y pueden añadirse consumo de plataforma/proxy. No se documenta aquí una ejecución real de Indeed. El estado de permisos se comprueba fuera del repositorio y no se infiere del código. Las pruebas usan fixtures ficticios y mocks.
 
 ## Spain Jobs Scraper (quinta fuente externa)
 
-El registro incorpora `spain_jobs` después de InfoJobs, Tecnoempleo, LinkedIn e Indeed. JSON sigue siendo auxiliar y no cuenta dentro de las cinco plazas externas. El Actor es `bibian~spain-jobs-scraper`, un único conector que consulta Infoempleo, Empléate, Trabajos.com y Ticjob. La configuración está separada en plantilla y override local; el archivo `config/spain_jobs.json` está ignorado por Git. El término se entrega como un solo string (`soporte N1` inicialmente), `onlyNew` permanece false y el límite efectivo se toma de `perfil["max_results_per_source"]`, aplicándose tanto a `maxItems` del Actor como a `max_items` del ejecutor. El perfil local actual establece 1; el `maxItems: 10` que conserva `config/spain_jobs.json` no determina el límite de ejecución. La UI NiceGUI y el CLI lo descubren desde el registro y exigen confirmación común; el historial recibe el resultado por su formato genérico.
+El registro incorpora `spain_jobs` después de InfoJobs, Tecnoempleo, LinkedIn e Indeed. JSON sigue siendo auxiliar y no cuenta dentro de las cinco plazas externas. El Actor es `bibian~spain-jobs-scraper`, un único conector que consulta Infoempleo, Empléate, Trabajos.com y Ticjob. La configuración está separada en plantilla y override local; el archivo `config/spain_jobs.json` está ignorado por Git. El término se entrega como un solo string (`soporte N1` inicialmente), `onlyNew` permanece false y el límite efectivo se toma de `perfil["max_results_per_source"]`, aplicándose tanto a `maxItems` del Actor como a `max_items` del ejecutor. El perfil común usa 5 por fuente como valor predeterminado y permite configurar de 1 a 10. La ejecución histórica documentada utilizó `maxItems=1`; ese valor histórico no cambia el nuevo predeterminado. La UI NiceGUI y el CLI lo descubren desde el registro y exigen confirmación común; el historial recibe el resultado por su formato genérico.
 
 El normalizador conserva `source` (dominio del portal), `sourceId`, el ID compuesto, fechas ISO y campos salariales; URL y campos obligatorios se validan. `remote` solo se convierte para `remote`, `hybrid` y `onsite`; `unknown` se omite. Si Empléate no publica empresa y marca confidencialidad, se usa `Empresa no publicada` y se guarda el indicador. `validThrough` se conserva como dato de origen, sin interpretarlo como caducidad.
 

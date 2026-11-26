@@ -21,8 +21,6 @@ Aplicación local para automatizar la búsqueda y el seguimiento de ofertas de e
 
 ![Historial de ejecuciones](docs/screenshots/historial.png)
 
-Las capturas se añadirán posteriormente en `docs/screenshots/`.
-
 ## Tecnologías
 
 - Python 3.14
@@ -58,14 +56,33 @@ Los lanzadores mantienen visible la salida y permiten detener la aplicación con
 
 ## Configuración
 
-Cada persona debe usar su propia cuenta y token de Apify. En **Fuentes → Credencial de Apify**, introduce el token y guárdalo en el almacén seguro del sistema. La interfaz no vuelve a mostrarlo ni lo guarda en texto plano. También se admiten, por compatibilidad, `APIFY_TOKEN` del entorno y el valor heredado de `.env`, en ese orden de precedencia: entorno, almacén seguro y `.env`.
+### Conectar una cuenta de Apify
+
+La integración con Apify ya forma parte de la aplicación; no requiere configurar MCP, Codex ni otra IA. La IA no proporciona ni solicita el token: cada usuario obtiene uno directamente de [Apify](https://apify.com/) y utiliza su propia cuenta.
+
+1. Crea una cuenta en Apify o inicia sesión.
+2. Abre **Settings → API & Integrations** y localiza **Personal API tokens**.
+3. Crea un token personal, cópialo y guárdalo como una contraseña.
+4. Inicia Job-Tracker-Madrid y abre **Fuentes → Credencial de Apify**.
+5. Pega el token y guárdalo. La aplicación lo almacena en el almacén seguro del sistema y no vuelve a mostrarlo.
+6. Selecciona las fuentes que quieras ejecutar y confirma la búsqueda.
+
+No compartas el token ni lo publiques en GitHub. La aplicación también admite, por compatibilidad, `APIFY_TOKEN` del entorno y el valor heredado de `.env`. Precedencia: variable de entorno, almacén seguro y `.env`.
 
 En Linux se necesita un backend disponible de Secret Service o KWallet para guardar la credencial desde la interfaz. Puede requerir configurar el servicio de credenciales del escritorio. Si no hay un almacén nativo seguro, la aplicación no utiliza un fallback de texto plano.
 
-Selecciona las fuentes que quieres ejecutar en **Fuentes**. Los Actors pueden generar cargos de Apify; cada usuario asume el consumo de su propia cuenta. La disponibilidad y los permisos dependen de esa cuenta y no están garantizados por la aplicación. JSON local no requiere credenciales.
+Los Actors pueden generar cargos de Apify; los costes, permisos y disponibilidad dependen de la cuenta y de los Actors utilizados. JSON local no requiere credenciales de Apify.
+
+### Límite de resultados
+
+El perfil de búsqueda usa un valor predeterminado de **5 ofertas por fuente** y permite configurar de **1 a 10**. Es un límite individual por fuente, no un total global. Si se ejecutan las cinco fuentes externas, el máximo teórico es 25 con el valor predeterminado y 50 con el máximo configurable; los resultados reales pueden ser inferiores por disponibilidad, filtros, duplicados o resultados devueltos por cada Actor. Aumentar el límite puede incrementar el consumo de Apify. Estos máximos no son resultados garantizados.
 
 Excel es opcional. Configura desde **Fuentes** el libro original (solo lectura) y la ruta de salida de trabajo. La aplicación mantiene una copia de trabajo separada y crea una copia de seguridad antes de reemplazar una salida existente.
 
 ## Privacidad y límites
 
 La aplicación se ejecuta localmente en `127.0.0.1`; las ofertas, notas, decisiones, configuraciones y libros de trabajo locales deben mantenerse fuera de Git. No incluyas credenciales ni datos personales en incidencias, capturas o publicaciones. La ejecución de una fuente externa requiere selección y confirmación explícitas y puede tener costes.
+
+## Licencia
+
+Este proyecto se distribuye bajo la licencia [MIT](LICENSE).

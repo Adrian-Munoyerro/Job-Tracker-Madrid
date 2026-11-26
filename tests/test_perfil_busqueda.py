@@ -22,7 +22,7 @@ class PerfilBusquedaTests(unittest.TestCase):
         perfil = cargar_perfil_busqueda(EJEMPLO)
         self.assertEqual(perfil["location"], "Madrid")
         self.assertEqual(len(perfil["keywords"]), 5)
-        self.assertEqual(perfil["max_results_per_source"], 10)
+        self.assertEqual(perfil["max_results_per_source"], 5)
 
     def test_configuracion_local_personalizada(self) -> None:
         with tempfile.TemporaryDirectory() as temporal:
@@ -48,6 +48,17 @@ class PerfilBusquedaTests(unittest.TestCase):
             with self.subTest(datos=datos), self.assertRaises(PerfilBusquedaError):
                 validar_perfil_busqueda(datos)
 
+    def test_acepta_limites_minimo_y_maximo(self) -> None:
+        base = cargar_perfil_busqueda(EJEMPLO)
+        for limite in (1, 10):
+            with self.subTest(limite=limite):
+                self.assertEqual(
+                    validar_perfil_busqueda(dict(base, max_results_per_source=limite))[
+                        "max_results_per_source"
+                    ],
+                    limite,
+                )
+
     def test_usa_ejemplo_si_no_hay_perfil_local(self) -> None:
         with tempfile.TemporaryDirectory() as temporal:
             ruta_local = Path(temporal) / "ausente.json"
@@ -58,6 +69,7 @@ class PerfilBusquedaTests(unittest.TestCase):
                 patch("scripts.perfil_busqueda._RUTA_EJEMPLO", ruta_ejemplo),
             ):
                 self.assertEqual(cargar_perfil_busqueda()["location"], "Madrid")
+                self.assertEqual(cargar_perfil_busqueda()["max_results_per_source"], 5)
 
     def test_perfil_local_invalido_no_se_sustituye_silenciosamente(self) -> None:
         with tempfile.TemporaryDirectory() as temporal:
