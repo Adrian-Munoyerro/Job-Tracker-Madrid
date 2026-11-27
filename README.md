@@ -152,7 +152,7 @@ Este proyecto se ha desarrollado con asistencia de IA (Codex) siguiendo las regl
 
 - **Un solo escritor.** La persistencia JSON no usa bloqueo entre procesos: si la interfaz y la CLI guardan a la vez, podrían competir. Está pensado para uso local por una persona.
 - **Los backups no caducan.** Se crea una copia en `backups/` en cada guardado y no se borran automáticamente.
-- **Los posibles duplicados son orientativos.** Se detectan por empresa, título y ubicación, y nunca se fusionan solos.
+- Los posibles duplicados son orientativos. Se detectan por empresa, título y ubicación (se ignoran las empresas no publicadas) y nunca se fusionan solos.
 - **La disponibilidad depende de terceros.** Los Actors de Apify pueden cambiar o desaparecer.
 
 ## Estado y próximos pasos

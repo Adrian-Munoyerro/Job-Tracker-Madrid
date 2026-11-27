@@ -164,6 +164,37 @@ class DeduplicarOfertasTests(unittest.TestCase):
         self.assertEqual(posibles[0]["indices_originales"], [0, 1])
         self.assertEqual(posibles[0]["ofertas"], [primera, segunda])
 
+    def test_empresa_no_publicada_no_agrupa_ofertas_distintas(self) -> None:
+        primera = oferta(company="Empresa no publicada", url="https://portal-a.example/1")
+        segunda = oferta(
+            company="  EMPRESA   NO PUBLICADA ",
+            source="portal-b",
+            source_id="222",
+            url="https://portal-b.example/2",
+        )
+
+        conservadas, confirmadas, posibles = deduplicar_ofertas([primera, segunda])
+
+        self.assertEqual(len(conservadas), 2)
+        self.assertEqual(confirmadas, [])
+        self.assertEqual(posibles, [])
+
+    def test_empresa_real_sigue_agrupandose_como_posible_duplicado(self) -> None:
+        primera = oferta(company="Empresa Demo", url="https://portal-a.example/1")
+        segunda = oferta(
+            company="  EMPRESA   DEMO ",
+            source="portal-b",
+            source_id="222",
+            url="https://portal-b.example/2",
+        )
+
+        conservadas, confirmadas, posibles = deduplicar_ofertas([primera, segunda])
+
+        self.assertEqual(len(conservadas), 2)
+        self.assertEqual(confirmadas, [])
+        self.assertEqual(len(posibles), 1)
+        self.assertEqual(posibles[0]["indices_originales"], [0, 1])
+
     def test_posibles_duplicados_se_mantienen_conservados(self) -> None:
         primera = oferta(url="https://portal-a.example/jobs/1")
         segunda = oferta(

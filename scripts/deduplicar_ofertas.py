@@ -104,6 +104,8 @@ def _clave_posible(oferta: dict[str, Any]) -> tuple[str, str, str] | None:
     valores = (oferta.get("company"), oferta.get("title"), oferta.get("location"))
     if any(not isinstance(valor, str) or not valor.strip() for valor in valores):
         return None
+    if _normalizar_texto(valores[0]) == _normalizar_texto("Empresa no publicada"):
+        return None
     return tuple(_normalizar_texto(valor) for valor in valores)  # type: ignore[arg-type,return-value]
 
 
