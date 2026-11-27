@@ -138,7 +138,7 @@ Desde **Fuentes** configura el libro original (solo lectura) y la ruta de salida
 python -m unittest discover -s tests -v
 ```
 
-Las pruebas usan datos ficticios y *mocks*: no ejecutan Actors ni llaman a Apify. En la última ejecución registrada (26-nov-2026) pasaron 462 pruebas.
+Las pruebas usan datos ficticios y *mocks*: no ejecutan Actors ni llaman a Apify. La suite incluye más de 400 pruebas.
 
 ## Privacidad
 
