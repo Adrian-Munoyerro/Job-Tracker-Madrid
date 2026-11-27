@@ -2,7 +2,7 @@
 
 from copy import deepcopy
 from typing import Any
-from urllib.parse import parse_qsl, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlsplit
 import unicodedata
 
 
