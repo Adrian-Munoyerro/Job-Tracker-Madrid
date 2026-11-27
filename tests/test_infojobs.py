@@ -69,10 +69,6 @@ class NormalizarInfoJobsTests(unittest.TestCase):
         )
         self.assertIsNone(oferta["salary"])
 
-    def test_salario_vacio_es_none(self) -> None:
-        oferta = self.normalizar(registro_infojobs(salaryDescription=""))
-        self.assertIsNone(oferta["salary"])
-
     def test_salario_real_conserva_su_texto_original(self) -> None:
         salario = "  18.000-22.000 € bruto/año  "
         oferta = self.normalizar(registro_infojobs(salaryDescription=salario))
@@ -82,21 +78,21 @@ class NormalizarInfoJobsTests(unittest.TestCase):
         oferta = self.normalizar(registro_infojobs(requirementMin=None))
         self.assertIsNone(oferta["requirements"])
 
-    def test_requisitos_vacios_son_none(self) -> None:
-        oferta = self.normalizar(registro_infojobs(requirementMin=""))
-        self.assertIsNone(oferta["requirements"])
-
     def test_sin_modalidad(self) -> None:
         oferta = self.normalizar(registro_infojobs(teleworking=None))
         self.assertIsNone(oferta["modality"])
 
-    def test_experiencia_anidada_vacia_es_none(self) -> None:
-        oferta = self.normalizar(registro_infojobs(experienceMin={"value": ""}))
-        self.assertIsNone(oferta["experience"])
-
-    def test_modalidad_anidada_con_espacios_es_none(self) -> None:
-        oferta = self.normalizar(registro_infojobs(teleworking={"value": "   "}))
-        self.assertIsNone(oferta["modality"])
+    def test_campos_opcionales_vacios_se_normalizan_con_subtests(self) -> None:
+        casos = (
+            ("salario", {"salaryDescription": ""}, "salary"),
+            ("requisitos", {"requirementMin": ""}, "requirements"),
+            ("experiencia", {"experienceMin": {"value": ""}}, "experience"),
+            ("modalidad", {"teleworking": {"value": "   "}}, "modality"),
+        )
+        for nombre, cambios, campo in casos:
+            with self.subTest(campo=nombre):
+                oferta = self.normalizar(registro_infojobs(**cambios))
+                self.assertIsNone(oferta[campo])
 
     def test_ciudad_y_provincia_iguales_no_se_repite(self) -> None:
         oferta = self.normalizar(
@@ -115,6 +111,16 @@ class NormalizarInfoJobsTests(unittest.TestCase):
         del registro["link"]
         with self.assertRaisesRegex(InfoJobsDataError, "Registro 0.*url"):
             self.normalizar(registro)
+
+    def test_segundo_registro_invalido_indica_indice_uno(self) -> None:
+        registros = [registro_infojobs(), registro_infojobs()]
+        del registros[1]["link"]
+
+        with self.assertRaisesRegex(InfoJobsDataError, "Registro 1.*url"):
+            normalizar_ofertas_infojobs(registros, METADATOS)
+
+    def test_lista_vacia_devuelve_lista_vacia(self) -> None:
+        self.assertEqual(normalizar_ofertas_infojobs([], METADATOS), [])
 
     def test_metadatos_de_procedencia(self) -> None:
         oferta = self.normalizar(registro_infojobs())
