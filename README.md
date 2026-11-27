@@ -4,9 +4,7 @@ Aplicación local en Python para reunir, filtrar y hacer seguimiento de ofertas 
 
 > **English:** Local Python app (NiceGUI) that collects, deduplicates, filters and tracks job offers in Madrid. It runs only on `127.0.0.1` and stores credentials in the operating system keyring.
 
-<!-- Descomenta esta línea cuando el workflow de GitHub Actions funcione:
 [![Tests](https://github.com/Adrian-Munoyerro/Job-Tracker-Madrid/actions/workflows/tests.yml/badge.svg)](https://github.com/Adrian-Munoyerro/Job-Tracker-Madrid/actions/workflows/tests.yml)
--->
 
 ## ¿Qué problema resuelve?
 
@@ -69,9 +67,9 @@ docs/screenshots/      Capturas
 | Fuente | Actor de Apify | Estado de validación |
 |---|---|---|
 | InfoJobs | `igolaizola/infojobs-scraper` | Ejecuciones correctas anteriores, sin reverificar |
-| Tecnoempleo | `blackfalcondata/tecnoempleo-scraper` | Sin ejecución real validada |
+| Tecnoempleo | `blackfalcondata/tecnoempleo-scraper` | Probada en real por el propietario; detalles no documentados |
 | LinkedIn | `curious_coder/linkedin-jobs-scraper` | Validada el 26-nov-2026 (1 resultado) |
-| Indeed | `kaix/indeed-scraper` | Sin ejecución real documentada |
+| Indeed | `kaix/indeed-scraper` | Probada en real por el propietario; detalles no documentados |
 | Spain Jobs | `bibian/spain-jobs-scraper` | Validada el 26-nov-2026 (1 resultado) |
 | JSON local | — | Sin credenciales ni coste |
 
@@ -158,7 +156,6 @@ Este proyecto se ha desarrollado con asistencia de IA (Codex) siguiendo las regl
 ## Estado y próximos pasos
 
 - Validar la deduplicación entre ejecuciones consecutivas antes de aumentar el límite por fuente.
-- Validar con una ejecución real las fuentes que aún no se han probado (Tecnoempleo e Indeed).
 - Valorar el arranque automático de la interfaz en Windows.
 
 ## Licencia
