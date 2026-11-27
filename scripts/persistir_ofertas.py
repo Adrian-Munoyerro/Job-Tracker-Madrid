@@ -413,8 +413,8 @@ def persistir_ofertas(
     ]
     posiciones_actualizadas: set[int] = set()
 
-    # Fold every old record into its canonical record. This also compacts historic
-    # confirmed duplicates without dropping their source details or timestamps.
+    # Incorporar cada registro antiguo a su registro canónico. Esto también compacta
+    # los duplicados confirmados históricos sin descartar detalles de origen ni fechas.
     for indice, registro_antiguo in enumerate(registros_anteriores):
         indice_canonico = indices_duplicados.get(indice, indice)
         posicion = posicion_por_indice[indice_canonico]
@@ -436,15 +436,15 @@ def persistir_ofertas(
                 conservar_oferta=not misma_fuente,
             )
         elif not misma_fuente:
-            # An older schema record may not have retained the secondary payload.
+            # Un registro de un esquema anterior puede no haber conservado la oferta secundaria.
             _registrar_deteccion(
                 destino, oferta_antigua, registro_antiguo["last_seen_at"],
                 conservar_oferta=True,
             )
 
-    # Process the current batch. Same-source observations refresh populated fields;
-    # cross-source URL matches only fill canonical gaps and retain the full offer
-    # on that source's detection.
+    # Procesar el lote actual. Las observaciones de la misma fuente actualizan los campos
+    # informados; las coincidencias de URL entre fuentes solo completan huecos canónicos
+    # y conservan la oferta completa en la detección de esa fuente.
     for indice_entrada, oferta_entrada in enumerate(
         ofertas_ordenadas, start=len(registros_anteriores)
     ):
