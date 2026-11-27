@@ -1,4 +1,4 @@
-﻿.venv/
+.venv/
 venv/
 env/
 __pycache__/
@@ -23,3 +23,8 @@ salida/
 .DS_Store
 Thumbs.db
 .vscode/
+*.xlsx
+!data/plantilla_excel_base.xlsx
+entrada/
+.pytest_cache/
+.idea/
