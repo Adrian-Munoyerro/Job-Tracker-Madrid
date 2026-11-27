@@ -1,15 +1,24 @@
 # Job-Tracker-Madrid
 
-Aplicación local para automatizar la búsqueda y el seguimiento de ofertas de empleo en Madrid.
+Aplicación local en Python para reunir, filtrar y hacer seguimiento de ofertas de empleo en Madrid, sin perder el rastro de a qué has aplicado.
 
-## Funcionalidades
+> **English:** Local Python app (NiceGUI) that collects, deduplicates, filters and tracks job offers in Madrid. It runs only on `127.0.0.1` and stores credentials in the operating system keyring.
 
-- Búsqueda en varias fuentes mediante Actors de Apify, con confirmación explícita antes de ejecutar fuentes externas.
-- Normalización, deduplicación y clasificación de ofertas mediante filtros configurables.
-- Seguimiento de candidaturas, decisiones personales y notas.
-- Persistencia local en JSON y sincronización opcional con Excel.
-- Historial de ejecuciones y resultados por fuente.
-- Interfaz web local con NiceGUI para consultar y gestionar ofertas.
+<!-- Descomenta esta línea cuando el workflow de GitHub Actions funcione:
+[![Tests](https://github.com/Adrian-Munoyerro/Job-Tracker-Madrid/actions/workflows/tests.yml/badge.svg)](https://github.com/Adrian-Munoyerro/Job-Tracker-Madrid/actions/workflows/tests.yml)
+-->
+
+## ¿Qué problema resuelve?
+
+Buscar empleo implica abrir muchas pestañas, repetir los mismos filtros y olvidar qué ofertas has visto o enviado. Job-Tracker-Madrid reúne ofertas de varias fuentes, las normaliza, elimina duplicados, las puntúa con filtros que defines tú y guarda en tu equipo el estado de cada candidatura, tus decisiones y tus notas.
+
+## Qué hace
+
+- Busca en varias fuentes mediante Actors de Apify, con confirmación explícita antes de ejecutar cada fuente externa.
+- Normaliza, deduplica y clasifica las ofertas (`relevantes`, `descartadas`, `pendientes de revisión`) con filtros configurables.
+- Mantiene separadas las **ofertas detectadas** y las **candidaturas enviadas**: nunca marca una candidatura como enviada sin que lo confirmes.
+- Guarda todo en JSON local y, opcionalmente, sincroniza un Excel de seguimiento.
+- Ofrece una interfaz web local (NiceGUI) con panel, explorador de ofertas, configuración de fuentes e historial de ejecuciones.
 
 ## Capturas
 
@@ -21,68 +30,137 @@ Aplicación local para automatizar la búsqueda y el seguimiento de ofertas de e
 
 ![Historial de ejecuciones](docs/screenshots/historial.png)
 
-## Tecnologías
+## Cómo funciona
 
-- Python 3.14
-- [NiceGUI 4.0.0](https://pypi.org/project/nicegui/) para la interfaz local
-- [Apify Python Client 3.5.1](https://pypi.org/project/apify-client/) para los Actors seleccionados
-- [keyring 25.7.0](https://pypi.org/project/keyring/) para el almacén de credenciales del sistema
-- JSON para configuración y persistencia local
-- [openpyxl 3.1.5](https://pypi.org/project/openpyxl/) para Excel
+```mermaid
+flowchart LR
+    A[Fuentes<br/>JSON local · Actors de Apify] --> B[Normalización]
+    B --> C[Deduplicación]
+    C --> D[Persistencia JSON<br/>escritura atómica + backup]
+    D --> E[Filtrado y puntuación]
+    E --> F[Interfaz NiceGUI]
+    E --> G[Excel opcional]
+```
 
-Las versiones de las dependencias están fijadas en [`requirements.txt`](requirements.txt).
+Estructura principal:
+
+```
+app.py                 Punto de entrada de la interfaz web
+scripts/
+  fuentes/             Un adaptador por fuente + contrato común y registro
+  servicios/           Servicio de búsqueda independiente de CLI y UI
+  web/                 Interfaz NiceGUI
+  main.py              CLI sobre el mismo servicio
+config/                Plantillas *.example.json (la configuración real es local)
+tests/                 Pruebas con unittest
+docs/screenshots/      Capturas
+```
+
+## Decisiones de diseño
+
+- **Los datos no se pierden.** Las escrituras de JSON son atómicas y se hace backup antes de reemplazar un archivo. El Excel original es de solo lectura: la aplicación trabaja sobre una copia.
+- **Las credenciales no se guardan en texto plano.** El token de Apify va al almacén seguro del sistema; si no hay un backend nativo, la aplicación no lo guarda.
+- **El coste se controla.** Cada fuente externa requiere selección y confirmación explícitas, y en las fuentes que lo admiten hay un tope máximo de gasto por ejecución.
+- **Todo es local.** La aplicación escucha solo en `127.0.0.1`, y tus ofertas, notas y decisiones no salen de tu equipo.
+- **Añadir una fuente no obliga a tocar la interfaz.** Cada fuente es un adaptador con un contrato común, y el registro las descubre dinámicamente.
+
+## Fuentes
+
+| Fuente | Actor de Apify | Estado de validación |
+|---|---|---|
+| InfoJobs | `igolaizola/infojobs-scraper` | Ejecuciones correctas anteriores, sin reverificar |
+| Tecnoempleo | `blackfalcondata/tecnoempleo-scraper` | Sin ejecución real validada |
+| LinkedIn | `curious_coder/linkedin-jobs-scraper` | Validada el 26-nov-2026 (1 resultado) |
+| Indeed | `kaix/indeed-scraper` | Sin ejecución real documentada |
+| Spain Jobs | `bibian/spain-jobs-scraper` | Validada el 26-nov-2026 (1 resultado) |
+| JSON local | — | Sin credenciales ni coste |
+
+Spain Jobs consulta Infoempleo, Empléate, Trabajos.com y Ticjob. Que una ejecución haya funcionado no garantiza que el Actor siga disponible.
+
+### Aviso sobre condiciones de uso y costes
+
+Los Actors son servicios de terceros y los ejecutas con tu propia cuenta de Apify, que puede generar cargos. Las condiciones de uso de algunas plataformas restringen la extracción automatizada de datos: revisa las de cada fuente antes de activarla. Eres responsable del uso que hagas de esta herramienta.
 
 ## Instalación y arranque
 
-Se necesita Python 3.14. La primera instalación también necesita conexión a Internet para descargar las dependencias. Los lanzadores crean `.venv` e instalan los paquetes cuando el entorno no existe o necesita actualizarse; los arranques posteriores comprueban una huella local para evitar reinstalaciones innecesarias.
+Se necesita Python 3.14. La primera instalación requiere conexión a Internet. Los lanzadores crean `.venv` e instalan las dependencias cuando hace falta.
 
-**Windows 10/11:** ejecuta `Iniciar_Job_Tracker.bat` mediante doble clic.
+Desarrollado y probado en Windows. Los lanzadores de Linux y macOS están incluidos, pero aún no se han probado en esos sistemas.
 
-**Linux:** instala Python 3.14 y el módulo `venv` de tu distribución. Desde la raíz del proyecto:
+**Windows 10/11:** doble clic en `Iniciar_Job_Tracker.bat`.
+
+**Linux** (necesita Python 3.14 y el módulo `venv`):
 
 ```bash
 chmod +x iniciar_job_tracker.sh
 ./iniciar_job_tracker.sh
 ```
 
-**macOS:** instala Python 3.14. Desde la raíz del proyecto:
+**macOS** (necesita Python 3.14):
 
 ```bash
 chmod +x Iniciar_Job_Tracker.command
 ./Iniciar_Job_Tracker.command
 ```
 
-Los lanzadores mantienen visible la salida y permiten detener la aplicación con `Ctrl+C`. NiceGUI abre el navegador cuando está listo y escucha exclusivamente en `http://127.0.0.1:8080`.
+NiceGUI abre el navegador en `http://127.0.0.1:8080`. `Ctrl+C` detiene la aplicación.
 
 ## Configuración
 
 ### Conectar una cuenta de Apify
 
-La integración con Apify ya forma parte de la aplicación; no requiere configurar MCP, Codex ni otra IA. La IA no proporciona ni solicita el token: cada usuario obtiene uno directamente de [Apify](https://apify.com/) y utiliza su propia cuenta.
+La aplicación no depende de ningún asistente de IA para funcionar. Cada usuario usa su propio token de [Apify](https://apify.com/):
 
 1. Crea una cuenta en Apify o inicia sesión.
-2. Abre **Settings → API & Integrations** y localiza **Personal API tokens**.
-3. Crea un token personal, cópialo y guárdalo como una contraseña.
-4. Inicia Job-Tracker-Madrid y abre **Fuentes → Credencial de Apify**.
-5. Pega el token y guárdalo. La aplicación lo almacena en el almacén seguro del sistema y no vuelve a mostrarlo.
-6. Selecciona las fuentes que quieras ejecutar y confirma la búsqueda.
+2. En **Settings → API & Integrations**, crea un **Personal API token** y guárdalo como una contraseña.
+3. En la aplicación, abre **Fuentes → Credencial de Apify**, pega el token y guárdalo. No se vuelve a mostrar.
+4. Selecciona las fuentes que quieras ejecutar y confirma la búsqueda.
 
-No compartas el token ni lo publiques en GitHub. La aplicación también admite, por compatibilidad, `APIFY_TOKEN` del entorno y el valor heredado de `.env`. Precedencia: variable de entorno, almacén seguro y `.env`.
-
-En Linux se necesita un backend disponible de Secret Service o KWallet para guardar la credencial desde la interfaz. Puede requerir configurar el servicio de credenciales del escritorio. Si no hay un almacén nativo seguro, la aplicación no utiliza un fallback de texto plano.
-
-Los Actors pueden generar cargos de Apify; los costes, permisos y disponibilidad dependen de la cuenta y de los Actors utilizados. JSON local no requiere credenciales de Apify.
+También se admite `APIFY_TOKEN` como variable de entorno o, por compatibilidad, en un `.env` local. Precedencia: variable de entorno, almacén seguro y `.env`. En Linux hace falta un backend de Secret Service o KWallet para guardar el token desde la interfaz.
 
 ### Límite de resultados
 
-En **Fuentes** puedes elegir **5 o 10 ofertas por fuente**; la selección se guarda localmente en `config/busqueda.json`. Los perfiles anteriores con valores de 1 a 10 siguen siendo válidos; al abrir la página, valores inferiores a 5 se ajustan a 5, el menor valor disponible en el selector. El límite es individual por fuente, no un total global. Si se ejecutan las cinco fuentes externas, el máximo teórico es 25 con 5 o 50 con 10; JSON local no cuenta como Actor externo. Los resultados reales pueden ser inferiores por disponibilidad, filtros, duplicados o respuestas de cada Actor. Aumentar el límite puede incrementar el consumo de Apify; no se estima un coste monetario. Estos máximos no son resultados garantizados.
+| Ajuste | Valor |
+|---|---|
+| Resultados por fuente (desde **Fuentes**) | 5 (por defecto) o 10 |
+| Máximo teórico con 5 fuentes externas | 25 o 50 |
+| Se guarda en | `config/busqueda.json` (local, fuera de Git) |
 
-Excel es opcional. Configura desde **Fuentes** el libro original (solo lectura) y la ruta de salida de trabajo. La aplicación mantiene una copia de trabajo separada y crea una copia de seguridad antes de reemplazar una salida existente.
+El límite es por fuente, no global. Los resultados reales pueden ser menores por filtros, duplicados o la disponibilidad de cada Actor, y un límite mayor puede aumentar el consumo de Apify.
 
-## Privacidad y límites
+### Excel (opcional)
 
-La aplicación se ejecuta localmente en `127.0.0.1`; las ofertas, notas, decisiones, configuraciones y libros de trabajo locales deben mantenerse fuera de Git. No incluyas credenciales ni datos personales en incidencias, capturas o publicaciones. La ejecución de una fuente externa requiere selección y confirmación explícitas y puede tener costes.
+Desde **Fuentes** configura el libro original (solo lectura) y la ruta de salida. La aplicación trabaja sobre una copia y crea una copia de seguridad antes de reemplazar una salida existente.
+
+## Pruebas
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Las pruebas usan datos ficticios y *mocks*: no ejecutan Actors ni llaman a Apify. En la última ejecución registrada (26-nov-2026) pasaron 462 pruebas.
+
+## Privacidad
+
+Las ofertas, notas, decisiones, configuraciones locales, backups y libros de trabajo deben mantenerse fuera de Git (el `.gitignore` ya los excluye). No incluyas credenciales ni datos personales en incidencias, capturas o publicaciones.
+
+## Desarrollo asistido por IA
+
+Este proyecto se ha desarrollado con asistencia de IA (Codex) siguiendo las reglas de [`AGENTS.md`](AGENTS.md). Yo defino los requisitos y los límites, y reviso y pruebo los cambios.
+
+## Limitaciones conocidas
+
+- **Un solo escritor.** La persistencia JSON no usa bloqueo entre procesos: si la interfaz y la CLI guardan a la vez, podrían competir. Está pensado para uso local por una persona.
+- **Los backups no caducan.** Se crea una copia en `backups/` en cada guardado y no se borran automáticamente.
+- **Los posibles duplicados son orientativos.** Se detectan por empresa, título y ubicación, y nunca se fusionan solos.
+- **La disponibilidad depende de terceros.** Los Actors de Apify pueden cambiar o desaparecer.
+
+## Estado y próximos pasos
+
+- Validar la deduplicación entre ejecuciones consecutivas antes de aumentar el límite por fuente.
+- Validar con una ejecución real las fuentes que aún no se han probado (Tecnoempleo e Indeed).
+- Valorar el arranque automático de la interfaz en Windows.
 
 ## Licencia
 
-Este proyecto se distribuye bajo la licencia [MIT](LICENSE).
+[MIT](LICENSE)
