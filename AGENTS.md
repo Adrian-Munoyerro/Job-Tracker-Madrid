@@ -66,9 +66,7 @@ Antes de modificar un Excel:
 
 ## 7. Fuentes de información
 
-Utilizar APIs, datasets y fuentes cuyo acceso y uso estén autorizados.
-
-No implementar scraping contrario a las condiciones de las plataformas ni mecanismos para eludir sus protecciones.
+Las fuentes externas se consultan mediante Actors de Apify de terceros, con selección y confirmación explícitas. El usuario es responsable de revisar y respetar las condiciones de uso de cada plataforma. No implementar mecanismos para eludir protecciones de acceso ni usar credenciales o cookies de cuentas personales de las plataformas.
 
 ## 8. Calidad del código
 
